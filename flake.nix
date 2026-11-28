@@ -534,6 +534,25 @@
             touch "$out"
           '';
 
+        blog-admin =
+          pkgs.runCommand "blog-admin-check"
+            {
+              nativeBuildInputs = [
+                pkgs.nodejs_24
+                pythonForProjectPages
+                pkgs.ruff
+              ];
+            }
+            ''
+              node --check ${./components/blog/assets/app.js}
+              ruff check ${./components/blog/bin/blog-admin.py} ${./components/blog/tests/test-blog-admin.py}
+              python3 -m py_compile ${./components/blog/bin/blog-admin.py} ${./components/blog/tests/test-blog-admin.py}
+              BLOG_ADMIN_SCRIPT=${./components/blog/bin/blog-admin.py} \
+                BLOG_ADMIN_ASSETS=${./components/blog/assets} \
+                python3 ${./components/blog/tests/test-blog-admin.py}
+              touch "$out"
+            '';
+
         canvas-bridge =
           pkgs.runCommand "canvas-bridge-check"
             {

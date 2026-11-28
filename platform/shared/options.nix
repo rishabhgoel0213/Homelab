@@ -65,10 +65,20 @@ in
         default = /home/rishabh/.config/homelab/secrets.yaml;
         description = "Local encrypted SOPS secrets file.";
       };
+      blogSiteSource = mkOption {
+        type = types.str;
+        default = "/home/rishabh/Projects/blog";
+        description = "Editable Quarto blog source directory.";
+      };
+      blogSiteState = mkOption {
+        type = types.str;
+        default = "/srv/state/blog-site";
+        description = "Rendered blog directory served by Caddy.";
+      };
       resumePdf = mkOption {
         type = types.str;
         default = "/home/rishabh/Documents/resume/Resume.pdf";
-        description = "Canonical resume PDF path.";
+        description = "Canonical resume PDF copied into the published blog.";
       };
       githubProfileReadme = mkOption {
         type = types.str;

@@ -43,6 +43,7 @@
     ../../components/local-models/qwen-image-2.1/nixos.nix
     ../../components/jupyterlab/nixos.nix
     ../../components/t3code/nixos.nix
+    ../../components/blog/nixos.nix
     ../../components/vscodium/remote-server.nix
     ../../components/syncthing/nixos.nix
     ../../components/samba/nixos.nix
@@ -85,6 +86,7 @@
     jellyfin.enable = true;
     qwenImage21.enable = true;
     jupyterlab.enable = true;
+    blogSite.enable = true;
     projectPages.enable = true;
     t3code.enable = true;
     syncthing.enable = true;

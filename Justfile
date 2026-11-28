@@ -96,6 +96,24 @@ backup-now:
 recovery-kit:
     tools/admin tools/recovery/create-vps-recovery-kit
 
+blog-list:
+    blogctl list
+
+blog-new title slug="":
+    blogctl new --title "{{title}}" {{ if slug == "" { "" } else { "--slug \"" + slug + "\"" } }}
+
+blog-import-notebook notebook title slug="":
+    blogctl import-notebook "{{notebook}}" --title "{{title}}" {{ if slug == "" { "" } else { "--slug \"" + slug + "\"" } }}
+
+blog-preview:
+    blogctl preview
+
+blog-build:
+    blogctl build
+
+blog-deploy:
+    blogctl build
+
 codex-bootstrap:
     components/codex/bin/bootstrap
 

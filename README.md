@@ -66,6 +66,7 @@ just project-list
 just project-create linear-algebra
 just project-session linear-algebra codex
 just project-jupyter linear-algebra
+just blog-build
 just github-profile-sync
 just rollback
 ```
@@ -83,6 +84,7 @@ can be bootstrapped in this order:
 ## Runbooks
 
 - [First-time setup](docs/bootstrap/server.md)
+- [Notebook blog](components/blog/README.md)
 - [Cloudflare administration](components/cloudflare/README.md)
 - [Backups](docs/recovery/backups.md)
 - [Vaultwarden and sops](docs/security/bitwarden-sops.md)
