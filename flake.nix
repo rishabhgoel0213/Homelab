@@ -308,6 +308,32 @@
               touch "$out"
             '';
 
+        ardia =
+          pkgs.runCommand "ardia-check"
+            {
+              nativeBuildInputs = [
+                (pkgs.python3.withPackages (ps: [
+                  ps.httpx
+                  ps.h2
+                ]))
+                pkgs.ruff
+                pkgs.stdenv.cc
+              ];
+            }
+            ''
+              export PYTHONDONTWRITEBYTECODE=1
+              ruff check \
+                ${./components/ardia/bin/ardia-remote.py} \
+                ${./components/ardia/router/daemon.py} \
+                ${./components/ardia/tests/test_ardia.py}
+              "$CC" -O2 -Wall -Wextra -Werror -o "$TMPDIR/ardia-hook-client" ${./components/ardia/router/hook_client.c}
+              ARDIA_REMOTE_SCRIPT=${./components/ardia/bin/ardia-remote.py} \
+                ARDIA_DAEMON_SCRIPT=${./components/ardia/router/daemon.py} \
+                ARDIA_HOOK_CLIENT_BIN="$TMPDIR/ardia-hook-client" \
+                python3 ${./components/ardia/tests/test_ardia.py}
+              touch "$out"
+            '';
+
         brick-admin = pkgs.runCommand "brick-admin-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
           export PYTHONDONTWRITEBYTECODE=1
           python3 ${./components/brick-admin}/test_policy.py

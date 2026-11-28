@@ -53,7 +53,9 @@ This Codex home is managed by Homelab. Edit this file in
 - Use the shared CLIs on `PATH` instead of Codex-specific plugins: `gh`
   (GitHub), `cfctl`/`wrangler` (Cloudflare), `gog` (Gmail/Calendar/Drive/Docs/
   Sheets — never send email or delete/modify files or events without explicit
-  confirmation), and `apple-dev` (on-demand Mac Xcode/iOS Simulator cache).
+  confirmation), `apple-dev` (on-demand Mac Xcode/iOS Simulator cache), and
+  `ardia` (Tailnet proxy to MacBook's Ardia browser CLI and `ardia browse`
+  automation; run `ardia --homelab-status` to verify connectivity).
 - Curated cross-agent user memory is managed at
   https://memory.internal.therealrishabh.com and auto-injected below under
   `## User Memory`. Use the `memory` CLI (`memory list`, `memory add -c

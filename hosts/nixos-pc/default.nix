@@ -19,6 +19,7 @@
     ../../components/antigravity/nixos.nix
     ../../components/google-workspace/nixos.nix
     ../../components/apple-dev/nixos.nix
+    ../../components/ardia/nixos.nix
     ../../components/tasks/nixos.nix
     ../../components/memory/nixos.nix
     ../../components/skills/nixos.nix
