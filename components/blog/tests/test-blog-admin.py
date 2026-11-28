@@ -306,9 +306,15 @@ class BlogStoreTests(unittest.TestCase):
         output = build_source / "_site"
         self.assertNotEqual(build_source, self.source)
         self.assertEqual(calls[0][3:], ["--no-execute", "-M", "draft-mode:visible"])
-        self.assertEqual(calls[1], ["rsync", "-a", "--delete", f"{output}/", f"{preview_state}/"])
+        self.assertEqual(
+            calls[1],
+            ["rsync", "-a", "--delete", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", f"{output}/", f"{preview_state}/"],
+        )
         self.assertEqual(calls[2], ["quarto", "render", str(build_source), "--no-execute"])
-        self.assertEqual(calls[3], ["rsync", "-a", "--delete", f"{output}/", f"{state}/"])
+        self.assertEqual(
+            calls[3],
+            ["rsync", "-a", "--delete", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", f"{output}/", f"{state}/"],
+        )
 
     def test_preview_only_renders_and_deploys_internal_site(self) -> None:
         state = self.source / "public"
@@ -338,7 +344,10 @@ class BlogStoreTests(unittest.TestCase):
         output = build_source / "_site"
         self.assertNotEqual(build_source, self.source)
         self.assertEqual(calls[0][3:], ["--no-execute", "-M", "draft-mode:visible"])
-        self.assertEqual(calls[1], ["rsync", "-a", "--delete", f"{output}/", f"{preview_state}/"])
+        self.assertEqual(
+            calls[1],
+            ["rsync", "-a", "--delete", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", f"{output}/", f"{preview_state}/"],
+        )
 
 
 if __name__ == "__main__":

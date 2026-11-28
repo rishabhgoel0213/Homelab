@@ -681,7 +681,7 @@ class Publisher:
         install_resume(self.resume, output)
         destination.mkdir(parents=True, exist_ok=True)
         deploy = subprocess.run(
-            [self.rsync, "-a", "--delete", f"{output}/", f"{destination}/"],
+            [self.rsync, "-a", "--delete", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", f"{output}/", f"{destination}/"],
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
