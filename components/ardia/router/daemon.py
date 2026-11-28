@@ -307,17 +307,18 @@ class BypassRegistry:
         self._entries: dict[tuple[str | None, str], float] = {}
         self._lock = threading.Lock()
 
-    def add(self, profile_id: str | None, url: str) -> None:
+    def add(self, profile_id: str | None, url: str, *, ttl_seconds: float | None = None) -> None:
         canon = canonical_url_for_bypass(url)
+        ttl = self._ttl if ttl_seconds is None else ttl_seconds
         now = time.monotonic()
         with self._lock:
             self._prune_locked(now)
-            self._entries[(profile_id, canon)] = now + self._ttl
+            self._entries[(profile_id, canon)] = now + ttl
             # Also register host+path without query in case a redirect/trim alters query.
             parsed = urlparse(canon)
             no_query = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
             if no_query != canon:
-                self._entries[(profile_id, no_query)] = now + self._ttl
+                self._entries[(profile_id, no_query)] = now + ttl
 
     def check(self, profile_id: str | None, url: str) -> bool:
         canon = canonical_url_for_bypass(url)
@@ -1165,6 +1166,22 @@ class SpaceRouterEngine:
         if cmd == "clear-cache":
             cleared = self.cache.clear()
             return {"ok": True, "cleared": cleared}
+        if cmd == "bypass":
+            raw_urls = req.get("urls")
+            if isinstance(raw_urls, str):
+                raw_urls = [raw_urls]
+            if not isinstance(raw_urls, list):
+                return {"ok": False, "error": "urls must be a list of strings"}
+            raw_ttl = req.get("ttlSeconds")
+            ttl_val = max(1.0, min(60.0, float(raw_ttl))) if isinstance(raw_ttl, (int, float)) else None
+            profile = req.get("profile")
+            profile_id = str(profile) if isinstance(profile, str) and profile else None
+            added = 0
+            for item in raw_urls:
+                if isinstance(item, str) and item.strip():
+                    self.bypass.add(profile_id, item.strip(), ttl_seconds=ttl_val)
+                    added += 1
+            return {"ok": True, "added": added}
         if cmd == "route":
             url = str(req.get("url") or "").strip()
             profiles = self.get_profiles()
@@ -1446,6 +1463,15 @@ def cmd_clear_cache(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_bypass(args: argparse.Namespace) -> int:
+    res = send_control_request(
+        args.socket,
+        {"control": "bypass", "urls": args.urls, "ttlSeconds": args.ttl},
+    )
+    print(json.dumps(res))
+    return 0 if res.get("ok") else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ardia-space-router", description="Ardia declarative spaces + Jev router")
     p.add_argument(
@@ -1488,6 +1514,10 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--current-profile", default=None)
 
     sub.add_parser("clear-cache", help="Clear the local routing TTL cache")
+
+    bp = sub.add_parser("bypass", help="Temporarily bypass auto-space routing for URL(s)")
+    bp.add_argument("urls", nargs="+")
+    bp.add_argument("--ttl", type=float, default=10.0)
     return p
 
 
@@ -1505,6 +1535,7 @@ def main(argv: list[str] | None = None) -> int:
         "status": cmd_status,
         "route": cmd_route,
         "clear-cache": cmd_clear_cache,
+        "bypass": cmd_bypass,
     }
     return handlers[args.command](args)
 

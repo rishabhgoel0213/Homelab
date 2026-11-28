@@ -182,6 +182,31 @@ class TestArdiaRemote(unittest.TestCase):
         sh = ardia_remote.build_remote_ardia_shell(["tabs", "open", "https://example.com/?a=1&b=2"])
         self.assertIn('"$HOME"/.local/bin/ardia', sh)
         self.assertIn("'https://example.com/?a=1&b=2'", sh)
+        self.assertNotIn("ardia-hook-client", sh)
+
+    def test_extract_browse_bypass_urls_and_shell_injection(self) -> None:
+        self.assertEqual(
+            ardia_remote.extract_browse_bypass_urls(["browse", "open", "https://news.ycombinator.com/newest"]),
+            ["https://news.ycombinator.com/newest"],
+        )
+        self.assertEqual(
+            ardia_remote.extract_browse_bypass_urls(
+                ["browse", "--session", "s1", "read", "--links", "10", "example.org/docs"]
+            ),
+            ["https://example.org/docs", "http://example.org/docs"],
+        )
+        self.assertEqual(
+            ardia_remote.extract_browse_bypass_urls(["browse", "tab", "new", "https://arxiv.org/abs/1234"]),
+            ["https://arxiv.org/abs/1234"],
+        )
+        self.assertEqual(ardia_remote.extract_browse_bypass_urls(["browse", "snapshot", "-i"]), [])
+        self.assertEqual(ardia_remote.extract_browse_bypass_urls(["tabs", "open", "https://example.com"]), [])
+
+        sh = ardia_remote.build_remote_ardia_shell(["browse", "open", "https://cold.example.org/page"])
+        self.assertIn("/run/current-system/sw/bin/ardia-hook-client", sh)
+        self.assertIn('"control":"bypass"', sh)
+        self.assertIn('"https://cold.example.org/page"', sh)
+        self.assertIn('exec "$HOME"/.local/bin/ardia browse open', sh)
 
     def test_plan_file_transfers_screenshot_pdf_snapshot_upload(self) -> None:
         rewritten, downs, ups, cleanups = ardia_remote.plan_file_transfers(
@@ -670,8 +695,85 @@ class TestHookClientIntegration(unittest.TestCase):
                 self.assertEqual(proc2.returncode, 0)
                 self.assertEqual(json.loads(proc2.stdout), {"profile": "p-school", "open": "tab"})
                 self.assertLess(elapsed_ms, 150.0)
+
+                # 3. Control bypass via C hook client prevents cold browse URLs from detaching.
+                jev_calls_before = len(fake_jev.requests)
+                bp_proc = subprocess.run(
+                    [hook_bin],
+                    input=json.dumps(
+                        {
+                            "control": "bypass",
+                            "urls": ["https://cold-agent-browse.example.org/item?ref=1"],
+                            "ttlSeconds": 10.0,
+                        }
+                    ),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    timeout=3,
+                )
+                self.assertEqual(bp_proc.returncode, 0)
+                self.assertEqual(json.loads(bp_proc.stdout), {"ok": True, "added": 1})
+
+                proc3 = subprocess.run(
+                    [hook_bin],
+                    input=json.dumps(
+                        {
+                            "decide": "d2",
+                            "event": "tab.opening",
+                            "deadline": 250,
+                            "data": {"url": "https://cold-agent-browse.example.org/item?ref=1", "profile": "default"},
+                        }
+                    ),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    timeout=3,
+                )
+                self.assertEqual(proc3.returncode, 0)
+                self.assertEqual(proc3.stdout.strip(), "null")
+                self.assertEqual(len(fake_jev.requests), jev_calls_before)
             finally:
                 server.stop()
+                engine.close()
+
+    def test_control_bypass_skips_jev_for_cold_url(self) -> None:
+        cfg = _sample_config()
+        fake_ardia = FakeArdiaCli(
+            profiles=[
+                {"id": "default", "name": "Default", "color": "blue", "default": True},
+                {"id": "p-school", "name": "School", "color": "purple", "default": False},
+            ]
+        )
+        fake_jev = FakeJevClient(
+            lambda _: {
+                "action": "move",
+                "reason": "routed",
+                "targetSpaceId": "p-school",
+                "targetSpaceName": "School",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = daemon.SpaceRouterEngine(cfg, fake_ardia, fake_jev, state_dir=Path(tmp))
+            try:
+                engine.refresh_profiles()
+                res = engine.handle_control(
+                    {"control": "bypass", "urls": ["https://cold.example.org/docs"], "ttlSeconds": 10.0}
+                )
+                self.assertEqual(res, {"ok": True, "added": 1})
+                decision = engine.handle_decide(
+                    {
+                        "decide": "d-bp",
+                        "event": "tab.opening",
+                        "deadline": 250,
+                        "data": {"url": "https://cold.example.org/docs", "profile": "default"},
+                    }
+                )
+                self.assertIsNone(decision)
+                self.assertEqual(fake_jev.requests, [])
+            finally:
                 engine.close()
 
 

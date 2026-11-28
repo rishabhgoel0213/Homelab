@@ -12,6 +12,7 @@ synced transparently between nixos-pc and the MacBook.
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shlex
@@ -22,6 +23,7 @@ from typing import Sequence
 
 DEFAULT_REMOTE_HOST = "rishabhgoel@macbook.tail2f4d27.ts.net"
 DEFAULT_REMOTE_BIN = "$HOME/.local/bin/ardia"
+DEFAULT_HOOK_CLIENT_BIN = "/run/current-system/sw/bin/ardia-hook-client"
 DEFAULT_CONTROL_PERSIST = "120s"
 DEFAULT_CONNECT_TIMEOUT = "5"
 
@@ -34,6 +36,8 @@ VALUE_FLAGS = frozenset(
         "--window",
         "--tab",
         "--session",
+        "--namespace",
+        "--port",
         "--timeout",
         "--format",
         "--viewport",
@@ -45,6 +49,8 @@ VALUE_FLAGS = frozenset(
 
 SCREENSHOT_VALUE_FLAGS = frozenset({"--selector", "--tab", "--window", "--format", "--quality"})
 PDF_VALUE_FLAGS = frozenset({"--tab", "--window", "--paper", "--margin"})
+BROWSE_URL_SUBCOMMANDS = frozenset({"open", "goto", "navigate", "visit", "read"})
+BROWSE_URL_VALUE_FLAGS = frozenset({"--links", "-s", "--selector", "--wait", "--timeout"})
 
 
 def get_remote_host() -> str:
@@ -108,7 +114,53 @@ def build_ssh_base_cmd(
     return cmd
 
 
-def build_remote_ardia_shell(args: Sequence[str], *, remote_bin: str | None = None) -> str:
+def extract_browse_bypass_urls(argv: Sequence[str]) -> list[str]:
+    """Return URLs opened by ``ardia browse`` commands so the Mac router won't detach session tabs."""
+    found = _find_browse_subcommand(argv)
+    if found is None:
+        return []
+    _, subcmd, sub_idx = found
+    start_idx = sub_idx + 1
+    if subcmd == "tab":
+        # Handle ``ardia browse tab new <url>``
+        if start_idx >= len(argv) or argv[start_idx] != "new":
+            return []
+        start_idx += 1
+    elif subcmd not in BROWSE_URL_SUBCOMMANDS:
+        return []
+
+    urls: list[str] = []
+    i = start_idx
+    after_double_dash = False
+    while i < len(argv):
+        tok = argv[i]
+        if not after_double_dash:
+            if tok == "--":
+                after_double_dash = True
+                i += 1
+                continue
+            if tok.startswith("-"):
+                if (tok in VALUE_FLAGS or tok in BROWSE_URL_VALUE_FLAGS) and "=" not in tok:
+                    i += 2
+                else:
+                    i += 1
+                continue
+        val = tok.strip()
+        if val.startswith(("http://", "https://")):
+            urls.append(val)
+        elif val and "://" not in val and "." in val and not val.startswith("/"):
+            urls.append(f"https://{val}")
+            urls.append(f"http://{val}")
+        i += 1
+    return urls
+
+
+def build_remote_ardia_shell(
+    args: Sequence[str],
+    *,
+    remote_bin: str | None = None,
+    bypass_urls: Sequence[str] | None = None,
+) -> str:
     binary = remote_bin or get_remote_bin()
     # Keep $HOME expansion intact for the default "$HOME/.local/bin/ardia" while
     # quoting custom literal paths safely.
@@ -122,6 +174,13 @@ def build_remote_ardia_shell(args: Sequence[str], *, remote_bin: str | None = No
     quoted_args = " ".join(shlex.quote(a) for a in args)
     # Include Nix/Homebrew/local paths so any child programs resolve cleanly.
     prefix = 'export PATH="$HOME/.local/bin:/run/current-system/sw/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; '
+
+    urls = list(bypass_urls) if bypass_urls is not None else extract_browse_bypass_urls(args)
+    if urls:
+        payload = json.dumps({"control": "bypass", "urls": urls, "ttlSeconds": 10.0}, separators=(",", ":"))
+        hook_bin = shlex.quote(os.environ.get("ARDIA_REMOTE_HOOK_CLIENT_BIN", DEFAULT_HOOK_CLIENT_BIN))
+        prefix += f"printf '%s\\n' {shlex.quote(payload)} | {hook_bin} >/dev/null 2>&1 || true; "
+
     if quoted_args:
         return f"{prefix}exec {bin_expr} {quoted_args}"
     return f"{prefix}exec {bin_expr}"
