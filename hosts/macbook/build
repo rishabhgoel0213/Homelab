@@ -20,7 +20,7 @@ case "$target" in
     installable=".#packages.x86_64-linux.macbook-$target"
     build_location="server"
     ;;
-  zen)
+  zen|ardia)
     installable=".#packages.aarch64-darwin.$target"
     build_location="mac"
     ;;
@@ -30,7 +30,7 @@ case "$target" in
     ;;
   *)
     echo "Unknown Darwin build target: $target" >&2
-    echo "Expected one of: codex, zen, macbook-system" >&2
+    echo "Expected one of: codex, zen, ardia, macbook-system" >&2
     exit 2
     ;;
 esac

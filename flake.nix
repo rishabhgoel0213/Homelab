@@ -61,13 +61,18 @@
       ];
       macbookCodex = pkgs.callPackage ./components/codex/cross-package.nix { };
       macbookZen = pkgs.callPackage ./components/zen/prebuilt-archive.nix { };
+      macbookArdia = pkgs.callPackage ./components/ardia/prebuilt-archive.nix { };
       macbookArtifactPathStrings = import ./components/darwin-deploy/artifacts.nix;
       macbookArtifacts = builtins.mapAttrs (_: path: builtins.storePath path) macbookArtifactPathStrings;
       darwinZenPrebuilt = darwinPkgs.callPackage ./components/zen/prebuilt-package.nix {
         archive = macbookArtifacts.zen;
       };
+      darwinArdiaPrebuilt = darwinPkgs.callPackage ./components/ardia/prebuilt-package.nix {
+        archive = macbookArtifacts.ardia;
+      };
       macbookPackages = {
         zen = darwinZenPrebuilt;
+        ardia = darwinArdiaPrebuilt;
       };
       pythonForProjectPages = pkgs.python3.withPackages (ps: [
         ps.aiohttp
@@ -628,6 +633,7 @@
         t3code = pkgs.callPackage ./components/t3code/package.nix { };
         macbook-t3code = pkgs.callPackage ./components/t3code/package.nix { target = "darwin-arm64"; };
         macbook-zen = macbookZen;
+        macbook-ardia = macbookArdia;
         macbook-abstand = pkgs.callPackage ./components/workmode/archive.nix { };
       };
 
@@ -640,6 +646,7 @@
         vscodium-local =
           self.darwinConfigurations.macbook.config.homelab.apps.vscodium.generated.local.package;
         zen = darwinZenPrebuilt;
+        ardia = darwinArdiaPrebuilt;
         macbook-system = self.darwinConfigurations.macbook.system;
       };
 
