@@ -197,6 +197,7 @@ class BlogStoreTests(unittest.TestCase):
         )
         self.assertFalse(staged_metadata["draft"])
         config = blog_admin.yaml.safe_load((build_source / "_quarto.yml").read_text(encoding="utf-8"))
+        self.assertIn("*.qmd", config["project"]["render"])
         self.assertIn("posts/**/*.ipynb", config["project"]["render"])
         original = json.loads((project / "notebooks" / "details.ipynb").read_text(encoding="utf-8"))
         self.assertNotIn("title", original["metadata"])

@@ -622,8 +622,7 @@ class BlogStore:
         if not isinstance(project_config, dict):
             raise ValueError(f"Invalid Quarto project configuration: {config_path}")
         project_config["render"] = [
-            "index.qmd",
-            "about.qmd",
+            "*.qmd",
             "posts/**/*.qmd",
             "posts/**/*.ipynb",
             "!posts/**/.ipynb_checkpoints/**",
