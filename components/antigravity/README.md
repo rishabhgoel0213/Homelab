@@ -65,6 +65,10 @@ the only update path.
 
 ## Runtime notes
 
+- On the server, `agy` and T3's Antigravity ACP runtime use a loopback HTTPS
+  proxy. Connections to Gemini Code Assist model endpoints use the physical
+  uplink (`wlo1`). The proxy uses the normal host route for other HTTPS
+  destinations and leaves TLS end-to-end.
 - The ACP server's `.par` is an ELF stub with an appended Python archive.
   Patching would corrupt it, so it is installed unmodified and runs through
   nix-ld, which this module enables. `localharness_external` is static.

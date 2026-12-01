@@ -3,6 +3,9 @@
   fetchurl,
   python3,
   unzip,
+  makeWrapper,
+  lib,
+  directProxy ? null,
 }:
 let
   release = import ./release.nix;
@@ -16,7 +19,7 @@ stdenvNoCC.mkDerivation {
     url = release.acpUrl;
     hash = release.acpHash;
   };
-  nativeBuildInputs = [ unzip ];
+  nativeBuildInputs = [ unzip ] ++ lib.optional (directProxy != null) makeWrapper;
   unpackPhase = ''
     unzip -q "$src" agy_acp_server.par localharness_external
   '';
@@ -36,6 +39,10 @@ stdenvNoCC.mkDerivation {
       tail -n +2 ${./acp-wrapper.py}
     } > "$out/libexec/antigravity-acp/agy-acp-wrapper"
     chmod 755 "$out/libexec/antigravity-acp/agy-acp-wrapper"
+    ${lib.optionalString (directProxy != null) ''
+      wrapProgram "$out/libexec/antigravity-acp/agy-acp-wrapper" \
+        --set HTTPS_PROXY ${lib.escapeShellArg directProxy} --set https_proxy ${lib.escapeShellArg directProxy}
+    ''}
     mkdir -p "$out/bin"
     ln -s ../libexec/antigravity-acp/agy-acp-wrapper "$out/bin/agy-acp-server"
   '';

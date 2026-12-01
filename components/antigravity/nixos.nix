@@ -1,8 +1,10 @@
 { config, pkgs, ... }:
 let
   inherit (config.homelab) paths;
-  package = pkgs.callPackage ./package.nix { };
-  acp = pkgs.callPackage ./acp-package.nix { };
+  proxyPort = "3879";
+  directProxy = "http://127.0.0.1:${proxyPort}";
+  package = pkgs.callPackage ./package.nix { inherit directProxy; };
+  acp = pkgs.callPackage ./acp-package.nix { inherit directProxy; };
   # agy always uses $HOME/.gemini; keep that home in managed state like Claude's.
   stateDir = "${paths.stateRoot}/antigravity";
   geminiHome = "${paths.userHome}/.gemini";
@@ -15,6 +17,16 @@ in
   ];
   # The ACP runtime's .par cannot be patched; nix-ld runs it unmodified.
   programs.nix-ld.enable = true;
+  systemd.services.antigravity-direct-proxy = {
+    description = "Route Antigravity model API requests over the ISP uplink";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.python3}/bin/python3 ${./direct-proxy.py} ${proxyPort} wlo1";
+      DynamicUser = true;
+      RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+      Restart = "on-failure";
+    };
+  };
   system.activationScripts.antigravityConfig = {
     deps = [ "users" ];
     text = ''
