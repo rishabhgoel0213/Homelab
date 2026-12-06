@@ -1,35 +1,33 @@
-# MacBook nix-darwin migration
+# MacBook nix-darwin configuration
 
-The MacBook profile is active. Run future deployments from a terminal other
-than Tabby so replacing Tabby cannot interrupt the deployment session.
+The MacBook `nix-darwin` profile is active (`hosts/macbook/default.nix`).
 
 ## Managed boundary
 
 `/Applications/Nix Apps` contains interactive apps. Workmode profiles are
-started through the CLI or SwiftBar. Background utilities (Abstand and SwiftBar) are installed separately
-in `/Applications/Nix Background Apps`, declared through
-`homelab.backgroundApps.packages`. Both folders are managed by activation;
-keep manually installed apps outside them. Finish active Study sessions before
-deploying the initial folder migration, then check Abstand permissions and run
-`workmode setup` and `workmode doctor`.
+started through the CLI or SwiftBar. Background utilities (Abstand and SwiftBar)
+are installed separately in `/Applications/Nix Background Apps`, declared
+through `homelab.backgroundApps.packages`. Both folders are managed by
+activation; keep manually installed apps outside them.
 
-The MacBook profile installs the pinned upstream Zen Browser bundle.
-Zen's tabs, Spaces, history, cookies, and logins are ordinary browser state.
-No Space, folder, pin, or route is declared by Nix. The Nix profile also
-installs the VSCodium presets described below.
-
-The Zen extension policy continues to force-install Bitwarden.
-
-- Nix installs the complete upstream-signed Codex CLI bundle packaged on Linux by
-  `components/codex/cross-package.nix`. Codex.app itself remains unmanaged.
-  Both intentionally share `~/.codex/config.toml` and auth state. The managed
-  Mac config trusts `/Users/rishabhgoel` and uses the automatic approval
-  reviewer for on-request approvals.
-  `codex-update` downloads the latest signed server-prepared package; a user
-  LaunchAgent does this every 30 minutes.
-- Tailscale is outside the Darwin configuration. The existing standalone app,
-  service, node identity, and local state remain unmanaged and untouched. The
-  deployment scripts may use its existing network path only as transport.
+- **Browsers:** Ardia (`components/ardia/darwin.nix`) is the primary managed
+  browser with declarative cookie-isolated Spaces (`Default`, `School`,
+  `Personal`), pre-load Jev auto-space routing, and Tailnet CLI control from
+  `nixos-pc` (`ardia`). The pinned Zen Browser bundle remains packaged
+  alongside it (`components/zen/darwin.nix`, Bitwarden extension policy).
+  Tabby was retired and removed.
+- **T3 Code & agent harnesses:** `components/t3code/darwin.nix` runs the
+  official `darwin-arm64` T3 Code backend on `127.0.0.1:3773` published over
+  Tailscale Serve HTTPS (`https://macbook.tail2f4d27.ts.net`) so `nixos-pc`
+  agents can delegate to the MacBook via T3 linked environments without SSH.
+  Codex (`components/codex/darwin.nix`), Claude Code
+  (`components/claude/darwin.nix`), and Antigravity
+  (`components/antigravity/darwin.nix`) install signed server-published CLIs
+  (auto-updated every 30 minutes) plus the Mac agent policy
+  (`platform/darwin/mac-agents.md`). Codex.app remains unmanaged and shares
+  `~/.codex/config.toml` and auth state with the managed CLI.
+- **Tailscale:** remains outside Darwin management; its standalone app, service,
+  node identity, and local state stay untouched.
 
 ## Encrypted recovery set
 
@@ -94,7 +92,7 @@ private key or decrypted archive to the Mac merely to inspect it.
 
 ## Pre-deployment review
 
-1. Use a terminal other than Tabby for the cutover.
+1. Confirm SSH/Tailscale connectivity from `nixos-pc` before running `MACBOOK_DEPLOY_CONFIRM=deploy just darwin-deploy`.
 2. Confirm the encrypted recovery set is still readable.
 3. Record the current app bundle locations.
 4. Confirm the existing Tailscale connection works, but do not migrate,
@@ -282,9 +280,9 @@ provides **Projects: Open Project**, backed directly by the server's
 `projectctl list --json`. `VSCodium 216` continues to open its fixed generated
 course workspace so all CMSC 216 tasks remain available.
 
-## Application cutover
+## Application notes
 
-Launch the Nix-managed Zen from `/Applications/Nix Apps`.
+Launch Nix-managed apps (Ardia, VSCodium, Zen) from `/Applications/Nix Apps`.
 
 Tailscale remains outside this configuration after the application cutover.
 Any future Tailscale package or Serve/Funnel migration must be designed,

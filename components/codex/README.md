@@ -21,9 +21,9 @@ they do not require sudo or replace running Codex processes.
 - `config/macbook.toml` is the immutable config shared by the Nix-managed CLI
   and unmanaged Codex.app. It contains only declarative settings; clients must
   not try to edit the Nix-store target in place.
-- `AGENTS.md` is the Codex-specific guidance seeded into `/srv/state/codex`.
-  It points server-aware chats at the deployed harness-neutral policy under
-  `/etc/agents` and at durable projects under `/home/rishabh/Projects`.
+- Shared global agent guidance lives in `platform/nixos/global-agents.md` and
+  is seeded into `/srv/state/codex/AGENTS.md` alongside Claude Code and
+  Antigravity (with curated `## User Memory` appended automatically).
 
 Prefer plain CLIs (`canvas-bridge`, `gog`, `memory`, `skills`, `ardia`, etc.) over harness-specific MCP
 servers or local Codex plugins so every agent harness shares the same tools.

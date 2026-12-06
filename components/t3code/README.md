@@ -22,7 +22,7 @@ pins, pushes origin/main, fast-forwards `/srv/ops`, and deploys that same commit
 through the shared `tools/deploy` workflow. It checks the service and matching
 APK endpoint. Updates defer during uncommitted work; failed publications and
 deployments remain eligible for retry. The systemd timer runs daily at 06:00 America/New_York with
-up to ten minutes of randomized delay. It shares the Codex/Pi deployment lock.
+up to ten minutes of randomized delay. It shares the Codex/Claude/Antigravity deployment lock.
 Updates restart T3 Code and can interrupt active T3 turns or terminals.
 
 ## State and providers
@@ -45,18 +45,8 @@ title and workspace root to upstream `t3 project add`. It registers one
 project per invocation. T3 reports an error if the workspace is already
 registered.
 
-The old fork checkout is retained for recovery but is not a package input.
-Initial migration backups are under
-`/srv/state/t3code-backups`.
-
-The initial fork conversion uses `bin/migrate-private-fork.py` with the service
-stopped. First provision the backup parent with
-`sudo install -d -m 0700 -o rishabh -g users /srv/state/t3code-backups`.
-It backs up the entire state, resets fork settings/keybindings, and
-reconciles conflicting migration IDs 36, 41, and 42. Upstream then performs its
-own schema migration into `userdata/statev2.sqlite`. This is a one-time step,
-not part of the nightly updater. To recover the old fork, stop T3 and restore
-the full backup together with the prior NixOS generation.
+Historical pre-migration backups from the retired private fork live under
+`/srv/state/t3code-backups` (one-time migration helper: `bin/migrate-private-fork.py`).
 
 ## Operations
 
@@ -144,9 +134,15 @@ work directly without relying on SSH.
      t3 environment link --base-dir /srv/state/t3code https://macbook.tail2f4d27.ts.net
      ```
 
-## Zen Browser session cookie sync
+## Browser notes (T3 preview vs Ardia & legacy Zen cookie sync)
 
-T3 Code's server-side browser on `nixos-pc` uses `chrome-headless-shell`, which Google and some
+T3 Code's server-side `preview_*` browser on `nixos-pc` uses
+`chrome-headless-shell`. For tasks needing your live MacBook browser,
+Space-isolated logins (`Default`/`School`/`Personal`), or sites that block
+headless Chrome, use the `ardia` Tailnet CLI (`components/ardia/README.md`).
+
+For `preview_*` sessions on `nixos-pc`, `t3-browser-sync` also mirrors active
+Zen session cookies without exposing passwords: which Google and some
 other SSO providers reject during interactive login. To keep T3's in-app browser signed into your
 existing sessions without exposing saved passwords to `nixos-pc`:
 

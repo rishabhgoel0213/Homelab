@@ -51,4 +51,8 @@ in
     /usr/bin/codesign --verify --strict ${macbookArtifacts.claude}/bin/claude
     install -d -m 0700 -o rishabhgoel -g staff ${lib.escapeShellArg stateDir}
   '';
+  system.activationScripts.postActivation.text = lib.mkAfter ''
+    /usr/bin/install -d -m 0700 -o rishabhgoel -g staff /Users/rishabhgoel/.claude
+    /usr/bin/install -m 0600 -o rishabhgoel -g staff ${../../platform/darwin/mac-agents.md} /Users/rishabhgoel/.claude/CLAUDE.md
+  '';
 }

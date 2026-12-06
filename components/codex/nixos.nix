@@ -75,7 +75,7 @@ in
         ${pkgs.writeText "codex-server-config.toml" (builtins.readFile ./config/server.toml)} \
         ${lib.escapeShellArg "${codexHome}/config.toml"}
       install -m 0600 -o rishabh -g users \
-        ${pkgs.writeText "codex-server-agents.md" (builtins.readFile ./AGENTS.md)} \
+        ${pkgs.writeText "homelab-global-agents.md" (builtins.readFile ../../platform/nixos/global-agents.md)} \
         ${lib.escapeShellArg "${codexHome}/AGENTS.md"}
     '';
   };

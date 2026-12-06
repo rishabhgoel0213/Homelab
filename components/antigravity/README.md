@@ -79,8 +79,10 @@ the only update path.
 Homelab tools (`canvas-bridge`, `gog`, `memory`, `skills`, `ardia`) are exposed as plain CLIs rather than
 MCP servers. Activation prunes retired Homelab-managed entries from
 `~/.gemini/config/mcp_config.json` while keeping any user-configured servers
-intact. The shared agent policy is installed as the global rule
-`~/.gemini/config/AGENTS.md`. The Mac gets neither, matching Claude.
+intact. The shared server agent policy (`platform/nixos/global-agents.md`) is installed
+as `~/.gemini/config/AGENTS.md`. On the MacBook, `darwin.nix` installs the
+lightweight Mac policy (`platform/darwin/mac-agents.md`) into
+`~/.gemini/config/AGENTS.md` (matching Codex and Claude).
 
 Checks: `just check`, Linux system build, `just darwin-eval`, native CLI probes.
 End-to-end model requests require Google sign-in.

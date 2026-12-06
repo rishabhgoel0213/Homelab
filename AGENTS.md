@@ -27,12 +27,13 @@
 - Start infrastructure and agent sessions in `/home/rishabh/Projects/Homelab`,
   the development clone of `https://github.com/rishabhgoel0213/Homelab.git`.
   `/srv/ops` is the deployment checkout. Do not edit configuration there or
-  create Git worktrees. `/srv/ops/agents` is retired.
+  create Git worktrees. `/srv/ops/agents` is retired. The operator recipe file
+  is `Justfile` (capital `J`).
 - Before editing, inspect Git status, preserve unrelated work, and update a
   clean `main` with `git fetch origin` and `git merge --ff-only origin/main`.
 - Make code, configuration, policy, and runbook changes in Homelab. Run the
-  narrow relevant checks and `just check`; stage new files before Nix builds.
-  Use `just build` or `nix build --no-link` to keep build outputs out of Git.
+  narrow relevant checks, `just check`, and `just build` (or `nix build --no-link`
+  to keep build outputs out of Git); stage new files before Nix builds.
 - Commit the requested changes. When the user requests implementation of a
   server configuration change, commit and deploy it immediately unless they
   explicitly request a proposal, review, or preparation without deployment.
@@ -40,19 +41,33 @@
   origin/main, fast-forwards `/srv/ops` to that exact commit, and runs
   `just switch` there. Never force-push, reset dirty checkouts, or deploy
   uncommitted changes. Fix failed checks or divergence without losing work.
+- **Sandboxed / `NoNewPrivs: 1` agent shells (e.g., Antigravity in T3 Code):**
+  If `grep -q 'NoNewPrivs:\s*1' /proc/self/status`, `tools/admin`
+  (`brick-admin`/`sudo`), `just deploy`, and `just secrets-edit` cannot elevate.
+  Do not spend turns debugging `sudo`: validate unprivileged with `just check`,
+  `just darwin-eval` (when touching Darwin), and `just build` (unprivileged
+  `nixos-rebuild build --no-link`), commit cleanly on `main`, and hand off
+  `cd /home/rishabh/Projects/Homelab && just deploy` to the user.
 - Codex, Claude, Antigravity, and T3 automatic package updates use the same
   development clone, commit/push/deploy sequence, and deployment lock. They defer
-  while either checkout is dirty. A failed push or deployment leaves its commit for retry.
+  while either checkout is dirty. A failed push or deployment leaves its commit
+  for retry.
 - Server deployment, Darwin evaluation/builds, and Mac activation are distinct.
-  Activate the Mac only when requested using the existing Darwin runbooks.
-  Do not restart Codex or another live service unless requested or unavoidable
+  Activate the Mac only when requested using `MACBOOK_DEPLOY_CONFIRM=deploy just darwin-deploy`
+  and the existing Darwin runbooks. For ordinary Mac inspection or diagnostics,
+  prefer T3 Code's linked MacBook environment (`t3_environment_links` +
+  `delegate_task` with `target.environmentId`) over direct SSH.
+- Do not restart Codex or another live service unless requested or unavoidable
   for the requested operation; report the actual activation and verification.
 
 ## Locations and project tools
 
 - `/etc/agents/AGENTS.md` is the deployed copy of this policy; read the nearest
-  project-local `AGENTS.md` too. This file consolidates the retired agents
-  policy, environment map, curated decisions, entrypoint, and runbook.
+  project-local `AGENTS.md` too. Cross-project CLIs (`canvas-bridge`, `gog`,
+  `memory`, `t3-history`, `skills`, `ardia`, `gh`, `cfctl`/`wrangler`,
+  `apple-dev`), MacBook routing, and browser routing rules live in
+  `platform/nixos/global-agents.md`, which is injected globally across Codex,
+  Claude Code, and Antigravity.
 - Durable software, forks, research, original inputs, notes, notebooks, figures,
   and generated artifacts belong in their existing project under
   `/home/rishabh/Projects`. Durable non-code output belongs in the appropriate
@@ -68,20 +83,18 @@
   `.gitignore`.
 - Launch with `projectctl session <name> codex` (or `claude` / `antigravity`);
   run commands with `projectctl exec <name> -- <command>` or use
-  `projectctl shell <name>`.
-  Projects with a flake use their development shell by default. Use `--direct`
-  only when the host environment is intended. The Nix-managed harness registry
-  can add providers without changing project metadata.
+  `projectctl shell <name>`. Projects with a flake use their development shell
+  by default. Use `--direct` only when the host environment is intended.
 - `projectctl jupyter <name>` prints a direct JupyterLab link and, for a
   Nix-backed Python project, registers a kernel in that project's environment.
   `--no-kernel` prints the link without changing Jupyter runtime state.
 - `/srv/state` is runtime service data, not configuration source. Do not edit
   live service state unless a runbook calls for it or the user explicitly asks.
-  Native Codex state is `/srv/state/codex`. Do not create second global agent homes.
+  Do not create second global agent homes.
 - `/srv/workspace` is retired. `/home/rishabh/Documents/Codex` is a legacy
   artifact collection, not the native Codex session store; add no projects there.
 
-## Server, tools, and secrets
+## Server, agent configuration, and secrets
 
 - Host: `nixos-pc`, NixOS `x86_64-linux`; primary user `rishabh`, timezone
   `America/New_York`. Caddy owns HTTP routing, Cloudflare Tunnel owns public
@@ -90,37 +103,17 @@
   tools use `with-nix shell --inputs-from /home/rishabh/Projects/Homelab
   nixpkgs#<package> --command <command>`. Component runbooks remain authoritative
   for service details, bootstrap, recovery, and narrow validation.
+- Personal website / Quarto blog CLI: `blogctl` (`list`, `new`, `import-notebook`,
+  `preview`, `build`, or `just blog-build`).
+- Desired agent harness configuration lives in Homelab and deploys through Git
+  and Nix (never make durable edits directly under `/srv/state`):
+  - Global prompts: `platform/nixos/global-agents.md` (server) and
+    `platform/darwin/mac-agents.md` (MacBook).
+  - Harness modules: `components/codex` (`config/server.toml`, `/srv/state/codex`),
+    `components/claude` (`/srv/state/claude`), `components/antigravity`
+    (`/srv/state/antigravity`), and `components/t3code` (`/srv/state/t3code`).
 - Secrets stay outside Git in SOPS-encrypted
   `/home/rishabh/.config/homelab/secrets.yaml`. Never print, commit, or copy
   secret values into policy, command arguments, logs, or task output. Prefer
   `just secrets-edit`, `just cloudflare-store-token`, `just tailscale-store-oauth`,
   and `just codex-store-auth` over ad hoc secret handling.
-- Desired Codex configuration is `components/codex` in Homelab. Deploy changes
-  through Git and Nix rather than editing runtime copies.
-- For read-only UMD Canvas course data mirrored at
-  https://canvas.internal.therealrishabh.com, use the `canvas-bridge` CLI
-  (`canvas-bridge courses`, `canvas-bridge upcoming`, `canvas-bridge outline
-  <course-id>`, `canvas-bridge docs`, `canvas-bridge doc`, `canvas-bridge
-  search <query>`, `canvas-bridge sync`).
-- Curated cross-agent user memory lives at
-  https://memory.internal.therealrishabh.com (`memory` CLI: `show`, `list`,
-  `add`, `update`, `forget`, `consolidate`, `sync`; state in
-  `/srv/state/memory`). Read-only search/transcript access across all T3 Code
-  threads (including archived) is provided by `t3-history` (`search`, `list`,
-  `read`, `projects`).
-- Global cross-harness agent skills (Codex, Claude Code, Antigravity) are
-  managed by the `skills` CLI (`list`, `show`, `add`, `update`, `remove`,
-  `promote`, `sync`, `doctor`). Declarative skills are pinned in
-  `components/skills/declarative.nix` and mutable installs live in
-  `/srv/state/skills/installed`.
-- Harness-neutral external CLIs available on `PATH` for all agents:
-  - GitHub: `gh` (authenticated as `rishabhgoel0213`).
-  - Cloudflare: `cfctl`, `wrangler`, `flarectl`.
-  - Google Workspace (Gmail, Calendar, Drive, Docs, Sheets): `gog`
-    (`gog gmail search`, `gog calendar events`, `gog drive ls`, etc., with
-    `--json` for scripting; state in `/srv/state/google-workspace`). Read
-    freely when asked; never send email, trash/delete Drive files, or modify
-    Calendar events without explicit user confirmation.
-  - On-demand Mac Xcode & iOS Simulator cache: `apple-dev` (`status`,
-    `archive`, `verify`, `purge`, `hydrate`; server cache in
-    `/var/cache/apple-dev`).

@@ -102,7 +102,7 @@ in
       };
       codexAgentsSource = mkOption {
         type = types.str;
-        default = "/srv/ops/components/codex/AGENTS.md";
+        default = "/srv/ops/platform/nixos/global-agents.md";
         description = "Global Codex guidance source managed by the ops repository.";
       };
       codexPluginRoot = mkOption {

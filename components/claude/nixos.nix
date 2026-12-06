@@ -13,7 +13,7 @@ in
     deps = [ "users" ];
     text = ''
       install -d -m 0700 -o rishabh -g users /srv/state/claude
-      install -m 0600 -o rishabh -g users ${../codex/AGENTS.md} /srv/state/claude/CLAUDE.md
+      install -m 0600 -o rishabh -g users ${../../platform/nixos/global-agents.md} /srv/state/claude/CLAUDE.md
       ${pkgs.util-linux}/bin/runuser -u rishabh -- ${pkgs.python3}/bin/python3 ${./prune-mcp.py} /srv/state/claude/.claude.json codex-scheduler tasks zen-live umd-canvas
     '';
   };

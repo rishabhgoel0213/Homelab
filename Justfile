@@ -10,7 +10,7 @@ check:
     nix flake check --impure
 
 build:
-    tools/admin nixos-rebuild build --no-link --impure --flake .#{{host}}
+    nixos-rebuild build --no-link --impure --flake .#{{host}}
 
 test:
     tools/admin nixos-rebuild test --impure --flake .#{{host}}

@@ -73,5 +73,6 @@ in
     fi
     ln -sfn ${codexConfig} "$config_path"
     chown -h ${user}:staff "$config_path"
+    /usr/bin/install -m 0600 -o ${user} -g staff ${../../platform/darwin/mac-agents.md} "$codex_home/AGENTS.md"
   '';
 }

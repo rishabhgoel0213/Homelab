@@ -38,7 +38,7 @@ in
       if [ "$(readlink ${geminiHome})" != ${stateDir} ]; then
         echo "warning: ${geminiHome} is not a link to ${stateDir}; agy will not use managed state" >&2
       fi
-      install -m 0600 -o rishabh -g users ${../codex/AGENTS.md} ${stateDir}/config/AGENTS.md
+      install -m 0600 -o rishabh -g users ${../../platform/nixos/global-agents.md} ${stateDir}/config/AGENTS.md
       ${runuser} ${pkgs.python3}/bin/python3 ${../claude/prune-mcp.py} ${stateDir}/config/mcp_config.json codex-scheduler tasks zen-live umd-canvas
     '';
   };

@@ -25,5 +25,5 @@ homelab_github_profile_readme="${HOMELAB_GITHUB_PROFILE_README:-$homelab_github_
 homelab_remote_share="${HOMELAB_REMOTE_SHARE:-$homelab_remote_share}"
 homelab_codex_home="${HOMELAB_CODEX_HOME:-${homelab_codex_home:-$homelab_state_root/codex}}"
 homelab_codex_config_source="${HOMELAB_CODEX_CONFIG_SOURCE:-${homelab_codex_config_source:-$homelab_ops_root/codex/config.toml}}"
-homelab_codex_agents_source="${HOMELAB_CODEX_AGENTS_SOURCE:-${homelab_codex_agents_source:-$homelab_ops_root/codex/AGENTS.md}}"
+homelab_codex_agents_source="${HOMELAB_CODEX_AGENTS_SOURCE:-${homelab_codex_agents_source:-$homelab_ops_root/platform/nixos/global-agents.md}}"
 homelab_codex_plugin_root="${HOMELAB_CODEX_PLUGIN_ROOT:-${homelab_codex_plugin_root:-$homelab_ops_root/codex/plugins}}"
