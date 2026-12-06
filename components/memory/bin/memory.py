@@ -822,7 +822,7 @@ WHAT TO KEEP / ADD:
 
 WHAT TO NEVER STORE (and delete if present and unpinned):
 - One-off bug fixes, temporary errors, single-session implementation details, or repo file paths/architecture.
-- Temporary to-do items (those belong in the user's tasks board).
+- Temporary to-do items or one-off errands.
 - Secrets, passwords, API keys, tokens, or raw credentials.
 - Duplicates or near-duplicates of existing memories (prefer `updates` to merge/refine an existing ID).
 

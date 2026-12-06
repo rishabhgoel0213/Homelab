@@ -20,7 +20,6 @@
     ../../components/google-workspace/nixos.nix
     ../../components/apple-dev/nixos.nix
     ../../components/ardia/nixos.nix
-    ../../components/tasks/nixos.nix
     ../../components/memory/nixos.nix
     ../../components/catan/nixos.nix
     ../../components/skills/nixos.nix
@@ -92,7 +91,6 @@
     t3code.enable = true;
     syncthing.enable = true;
     samba.enable = true;
-    tasks.enable = true;
     memory.enable = true;
     catan.enable = true;
     skills.enable = true;

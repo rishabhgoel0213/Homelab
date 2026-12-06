@@ -40,11 +40,6 @@ This Codex home is managed by Homelab. Edit this file in
   fast-forward `/srv/ops`, and activate the server. Do not edit `/srv/ops` directly.
 - Treat `/srv/state` as runtime state. Do not edit service state directly unless
   a runbook calls for it or the user explicitly asks.
-- The user's weekly to-do board is at https://tasks.internal.therealrishabh.com
-  (weeks run Sunday-Saturday). Use the `tasks` CLI (`tasks list`,
-  `tasks add "fri: call dentist"`, `tasks done <id>`, `tasks call add_tasks
-  --arguments -`). Check the week first and do not change the user's tasks
-  unless asked.
 - For read-only UMD Canvas course data mirrored at
   https://canvas.internal.therealrishabh.com, use the `canvas-bridge` CLI
   (`canvas-bridge courses`, `canvas-bridge upcoming`, `canvas-bridge outline
@@ -62,8 +57,8 @@ This Codex home is managed by Homelab. Edit this file in
   <identity|preferences|ongoing|workflow> "..."`, `memory update <id> "..."`,
   `memory forget <id>`) only when the user explicitly asks to remember/forget
   something or shares a clearly durable personal preference/context. Prefer
-  `memory update` over duplicates; never store secrets, temporary tasks (use
-  `tasks`), one-off debugging details, or repo internals.
+  `memory update` over duplicates; never store secrets, temporary to-dos,
+  one-off debugging details, or repo internals.
 - To recall past T3 Code conversations across all projects (including archived
   threads) from any agent or terminal, use the read-only `t3-history` CLI
   (`t3-history search "<query>"`, `t3-history list`, `t3-history read

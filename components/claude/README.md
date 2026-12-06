@@ -42,7 +42,7 @@ future binary updates do not require another full Darwin activation.
 
 ## MCP compatibility
 
-Homelab tools (`tasks`, `canvas-bridge`) are exposed as plain CLIs rather than
+Homelab tools (`canvas-bridge`, `gog`, `memory`, `skills`, `ardia`) are exposed as plain CLIs rather than
 MCP servers. Activation prunes retired Homelab-managed MCP server entries from
 `/srv/state/claude/.claude.json` while preserving credentials, preferences,
 sessions, and any user-added MCP servers.

@@ -76,7 +76,7 @@ the only update path.
 
 ## MCP and rules
 
-Homelab tools (`tasks`, `canvas-bridge`) are exposed as plain CLIs rather than
+Homelab tools (`canvas-bridge`, `gog`, `memory`, `skills`, `ardia`) are exposed as plain CLIs rather than
 MCP servers. Activation prunes retired Homelab-managed entries from
 `~/.gemini/config/mcp_config.json` while keeping any user-configured servers
 intact. The shared agent policy is installed as the global rule

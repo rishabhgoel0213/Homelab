@@ -25,7 +25,7 @@ they do not require sudo or replace running Codex processes.
   It points server-aware chats at the deployed harness-neutral policy under
   `/etc/agents` and at durable projects under `/home/rishabh/Projects`.
 
-Prefer plain CLIs (`tasks`, `canvas-bridge`, etc.) over harness-specific MCP
+Prefer plain CLIs (`canvas-bridge`, `gog`, `memory`, `skills`, `ardia`, etc.) over harness-specific MCP
 servers or local Codex plugins so every agent harness shares the same tools.
 
 Live Codex state, sessions, caches, auth materialization, and installed plugin

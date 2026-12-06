@@ -97,11 +97,6 @@
   and `just codex-store-auth` over ad hoc secret handling.
 - Desired Codex configuration is `components/codex` in Homelab. Deploy changes
   through Git and Nix rather than editing runtime copies.
-- The user's weekly to-do board is at https://tasks.internal.therealrishabh.com
-  (weeks run Sunday-Saturday). Use the `tasks` CLI (`tasks list`,
-  `tasks add "fri: call dentist"`, `tasks done <id>`, `tasks call add_tasks
-  --arguments -`). Check the week first and do not change the user's tasks
-  unless asked.
 - For read-only UMD Canvas course data mirrored at
   https://canvas.internal.therealrishabh.com, use the `canvas-bridge` CLI
   (`canvas-bridge courses`, `canvas-bridge upcoming`, `canvas-bridge outline
