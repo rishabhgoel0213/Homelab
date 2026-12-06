@@ -22,6 +22,7 @@
     ../../components/ardia/nixos.nix
     ../../components/tasks/nixos.nix
     ../../components/memory/nixos.nix
+    ../../components/catan/nixos.nix
     ../../components/skills/nixos.nix
     ../../platform/nixos/containers.nix
     ../../platform/nixos/filesystem.nix
@@ -93,6 +94,7 @@
     samba.enable = true;
     tasks.enable = true;
     memory.enable = true;
+    catan.enable = true;
     skills.enable = true;
     zenSpaceRouter.enable = true;
   };
