@@ -203,7 +203,7 @@
             }
             ''
               export PYTHONDONTWRITEBYTECODE=1
-              shellcheck ${./tools/deploy} ${./tools/auto-update}
+              shellcheck ${./tools/admin} ${./tools/deploy} ${./tools/auto-update}
               HOMELAB_DEPLOY_SCRIPT=${./tools/deploy} \
                 HOMELAB_AUTO_UPDATE_SCRIPT=${./tools/auto-update} \
                 python3 ${./tools/tests/workflow.py}

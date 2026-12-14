@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Bootstrap-compatible administrative entrypoint for deployment tools.
 set -euo pipefail
-if [[ -e /etc/brick-admin.enrolled ]] && command -v brick-admin >/dev/null 2>&1; then
-  exec brick-admin run "$@"
+if [[ -e /etc/brick-admin.enrolled ]]; then
+  if command -v brick-admin >/dev/null 2>&1; then
+    exec brick-admin run "$@"
+  fi
+  if [[ -x /run/current-system/sw/bin/brick-admin ]]; then
+    exec /run/current-system/sw/bin/brick-admin run "$@"
+  fi
 fi
 exec sudo "$@"

@@ -147,6 +147,20 @@ class ClientTests(unittest.TestCase):
             expected_cli, [expected_cli, "--config", "model=test"]
         )
 
+    def test_selected_package_prefers_newer_of_profile_and_bootstrap(self):
+        state = Path(self.config["stateDir"])
+        state.mkdir(parents=True)
+        stale_store = Path("/nix/store/" + "b" * 32 + "-codex-darwin-bundle-0.159.0")
+        newer_store = Path("/nix/store/" + "c" * 32 + "-codex-darwin-bundle-0.161.0")
+        profile = state / "profile"
+        profile.write_text("")
+        with patch.object(Path, "resolve", return_value=stale_store):
+            self.assertEqual(
+                client.selected_package(self.config), Path(self.config["bootstrap"])
+            )
+        with patch.object(Path, "resolve", return_value=newer_store):
+            self.assertEqual(client.selected_package(self.config), newer_store)
+
 
 if __name__ == "__main__":
     unittest.main()

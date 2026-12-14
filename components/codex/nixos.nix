@@ -102,6 +102,7 @@ in
     path = with pkgs; [
       bash
       coreutils
+      curl
       gawk
       git
       gnugrep

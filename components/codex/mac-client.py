@@ -40,14 +40,24 @@ def ssh_args(config):
     ]
 
 
+def version_key(package):
+    match = STORE_PATH.fullmatch(str(package))
+    if match:
+        return tuple(map(int, match[1].split(".")))
+    metadata = json.loads((package / "codex-package.json").read_text())
+    return tuple(map(int, metadata["version"].split(".")))
+
+
 def selected_package(config):
+    bootstrap = Path(config["bootstrap"])
     profile = Path(config["stateDir"]) / "profile"
     if profile.exists():
         package = profile.resolve()
         if not STORE_PATH.fullmatch(str(package)):
             raise RuntimeError(f"Unexpected Codex profile: {package}")
-        return package
-    return Path(config["bootstrap"])
+        if not bootstrap.exists() or version_key(package) >= version_key(bootstrap):
+            return package
+    return bootstrap
 
 
 def validate_release(release):

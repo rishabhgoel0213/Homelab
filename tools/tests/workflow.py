@@ -178,6 +178,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.head(self.remote), revision)
         self.assertEqual(self.head(self.deployment), revision)
 
+    def test_codex_auto_update_publishes_mac_via_tools_admin(self):
+        codex_dir = self.source / "components/codex"
+        (codex_dir / "bin").mkdir(parents=True)
+        (codex_dir / "release.nix").write_text('version = "0.1.0";\n')
+        self.script(
+            codex_dir / "bin/update",
+            'printf \'version = "%s";\\n\' "${1:-0.2.0}" > "$HOMELAB_DEV_ROOT/components/codex/release.nix"',
+        )
+        self.script(
+            codex_dir / "bin/publish-mac",
+            'printf "%s:codex-publish-mac\\n" "$CODEX_OPS_ROOT" >> "$WORKFLOW_CALLS"',
+        )
+        self.script(self.bin / "sudo", 'echo "raw sudo must not be called" >&2; exit 99')
+        self.git(self.source, "add", "components/codex")
+        self.git(self.source, "commit", "-m", "add codex")
+        self.git(self.source, "push", "origin", "main")
+        self.git(self.deployment, "pull", "--ff-only", "origin", "main")
+        result = subprocess.run(
+            ["bash", str(AUTO), "codex", "0.2.0"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{self.deployment}:codex-publish-mac", self.calls.read_text().splitlines())
+
 
 if __name__ == "__main__":
     unittest.main()

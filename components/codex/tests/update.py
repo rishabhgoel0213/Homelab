@@ -83,6 +83,7 @@ fi
                 "CODEX_ARTIFACT_FILE": str(self.manifest),
                 "CODEX_UPDATE_FORCE": "0",
                 "HOST": "test-host",
+                "HOMELAB_BRICK_ENROLLED_FILE": str(self.root / "not-enrolled"),
                 "TEST_CALLS": str(self.calls),
                 "TEST_HASH": NEW_HASH,
             }
@@ -165,6 +166,58 @@ fi
             with self.subTest(target=target):
                 self.assertNotEqual(self.run_update(target, **extra).returncode, 0)
                 self.assertEqual(self.package.read_text(), self.original)
+
+    def test_brick_gate_blocks_or_allows_enrolled_updates(self):
+        enrolled = self.root / "enrolled"
+        enrolled.write_text("enrolled\n")
+        self.stub(
+            "curl",
+            '[[ "${TEST_CURL_FAIL:-0}" == 0 ]] || exit 22\nprintf "%s\\n" "$TEST_BRICK_JSON"',
+        )
+        blocked_cases = [
+            {"TEST_CURL_FAIL": "1", "TEST_BRICK_JSON": ""},
+            {
+                "TEST_BRICK_JSON": json.dumps(
+                    {
+                        "schema": 1,
+                        "state": "bricked",
+                        "latchedBricked": True,
+                        "ageSeconds": 0.5,
+                    }
+                )
+            },
+            {
+                "TEST_BRICK_JSON": json.dumps(
+                    {
+                        "schema": 1,
+                        "state": "unbricked",
+                        "latchedBricked": False,
+                        "ageSeconds": 5.0,
+                    }
+                )
+            },
+        ]
+        for extra in blocked_cases:
+            with self.subTest(extra=extra):
+                result = self.run_update(
+                    HOMELAB_BRICK_ENROLLED_FILE=str(enrolled), **extra
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.package.read_text(), self.original)
+                self.assertFalse(self.calls.exists())
+        allowed = self.run_update(
+            HOMELAB_BRICK_ENROLLED_FILE=str(enrolled),
+            TEST_BRICK_JSON=json.dumps(
+                {
+                    "schema": 1,
+                    "state": "unbricked",
+                    "latchedBricked": False,
+                    "ageSeconds": 1.2,
+                }
+            ),
+        )
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertIn('version = "0.161.0";', self.package.read_text())
 
 
 class InventoryTests(unittest.TestCase):

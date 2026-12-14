@@ -19,6 +19,28 @@ if [[ ! -f "$package_file" ]]; then
   exit 1
 fi
 
+brick_enrolled="${HOMELAB_BRICK_ENROLLED_FILE:-/etc/brick-admin.enrolled}"
+brick_url="${HOMELAB_BRICK_STATE_URL:-http://100.73.159.103:1022/state}"
+if [[ -e "$brick_enrolled" ]]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "Missing required command: curl" >&2
+    exit 1
+  fi
+  brick_state="$(curl --noproxy '*' --fail --silent --max-time 3 "$brick_url")" || {
+    echo "Brick state could not be verified; refusing to update Codex." >&2
+    exit 1
+  }
+  if ! jq -e '
+    .schema == 1
+    and .state == "unbricked"
+    and .latchedBricked == false
+    and (.ageSeconds | type == "number" and isfinite and . >= 0 and . <= 3)
+  ' >/dev/null <<<"$brick_state"; then
+    echo "Brick is enabled or stale; refusing to update Codex." >&2
+    exit 1
+  fi
+fi
+
 if [[ "$target" == "latest" ]]; then
   tag="$(
     git ls-remote --tags --refs https://github.com/openai/codex.git 'refs/tags/rust-v*' \

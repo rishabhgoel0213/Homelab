@@ -67,7 +67,7 @@ else
   echo "$component is current; both checkouts and active system match $revision." >&2
 fi
 if [[ "$component" == codex ]]; then
-  sudo env CODEX_OPS_ROOT="$deployment" "$deployment/components/codex/bin/publish-mac"
+  "$deployment/tools/admin" env CODEX_OPS_ROOT="$deployment" "$deployment/components/codex/bin/publish-mac"
   echo 'Mac output published; running Codex processes are not restarted.' >&2
 elif [[ "$component" == claude ]]; then
   "$deployment/tools/admin" env CLAUDE_OPS_ROOT="$deployment" "$deployment/components/claude/bin/publish-mac"

@@ -118,7 +118,7 @@ codex-bootstrap:
     components/codex/bin/bootstrap
 
 codex-update:
-    nix shell --inputs-from . nixpkgs#git nixpkgs#jq nixpkgs#perl --command components/codex/bin/update
+    nix shell --inputs-from . nixpkgs#curl nixpkgs#git nixpkgs#jq nixpkgs#perl --command components/codex/bin/update
 
 codex-auto-update:
     tools/admin components/codex/bin/auto-update
