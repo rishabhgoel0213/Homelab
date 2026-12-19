@@ -1,6 +1,6 @@
 {
   claude = "/nix/store/avhxayb4lmzrqkf82ycgnxrpxrndlhc8-claude-code-darwin-2.1.353";
-  antigravity = "/nix/store/mk8sn8sdjr0723kmqhya2ryr8dn3p7mz-antigravity-cli-darwin-1.5.14";
+  antigravity = "/nix/store/y47f7n6fc57300d8zkbvr6jwcak6x0hx-antigravity-cli-darwin-1.6.1";
   t3code = "/nix/store/s2awg9a04pys8lrvsb42l8zhnr76034m-t3code-darwin-0.1.8-nightly.20261105.4218";
   abstand = "/nix/store/kq32rfdramadqa9qsxy43w65r738agmi-abstand-brick-archive-0.1.35-1";
   codex = "/nix/store/25hfzi9wq628dhgw5cva89kyqzc206jw-codex-darwin-bundle-0.179.0";
