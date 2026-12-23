@@ -1,7 +1,7 @@
 {
-  version = "0.179.0";
-  archiveHash = "sha256-QVvdEVKZm21Uw2mG+48Lb88O1t/R/eq28xNyc88es88=";
+  version = "0.180.0";
+  archiveHash = "sha256-LLi8w5KrfVoY52e71zUPvYjUma2iXWunuq8z3BC3DLI=";
   target = "x86_64-unknown-linux-musl";
-  macArchiveHash = "sha256-/mI0XTiQLLTa2WOGWY40vTfL0sk9PRRd5LvN7DLjBlE=";
+  macArchiveHash = "sha256-aBKHtIXScp9CCrJDuLq4uZNU24tMlgxGnTVuz/tx5Js=";
   macTarget = "aarch64-apple-darwin";
 }
