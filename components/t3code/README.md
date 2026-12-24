@@ -141,10 +141,11 @@ T3 Code's server-side `preview_*` browser on `nixos-pc` uses
 Space-isolated logins (`Default`/`School`/`Personal`), or sites that block
 headless Chrome, use the `ardia` Tailnet CLI (`components/ardia/README.md`).
 
-For `preview_*` sessions on `nixos-pc`, `t3-browser-sync` also mirrors active
-Zen session cookies without exposing passwords: which Google and some
-other SSO providers reject during interactive login. To keep T3's in-app browser signed into your
-existing sessions without exposing saved passwords to `nixos-pc`:
+For `preview_*` sessions on `nixos-pc`, `t3-browser-sync` is an opt-in legacy
+tool (`homelab.t3code.browserSync.enable = true`) that mirrors active
+Zen session cookies without exposing passwords (which Google and some
+other SSO providers reject during interactive login). It is disabled by default
+now that Zen Browser has been removed from the MacBook config:
 
 - **Cookies only, never passwords:** `t3-browser-sync` on the MacBook reads only a private temporary
   copy of Zen's `cookies.sqlite` (+ WAL/SHM sidecars), never touching `logins.json`, `key4.db`,

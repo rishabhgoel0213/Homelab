@@ -20,14 +20,14 @@ need rsync
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-$ssh_bin}"
 
 case "$target" in
-  codex|zen|ardia|macbook-system)
+  codex|ardia|macbook-system)
     ;;
   system)
     target="macbook-system"
     ;;
   *)
     echo "Unknown Darwin build target: $target" >&2
-    echo "Expected one of: codex, zen, ardia, macbook-system" >&2
+    echo "Expected one of: codex, ardia, macbook-system" >&2
     exit 2
     ;;
 esac

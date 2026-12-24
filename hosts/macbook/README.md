@@ -13,9 +13,7 @@ activation; keep manually installed apps outside them.
 - **Browsers:** Ardia (`components/ardia/darwin.nix`) is the primary managed
   browser with declarative cookie-isolated Spaces (`Default`, `School`,
   `Personal`), pre-load Jev auto-space routing, and Tailnet CLI control from
-  `nixos-pc` (`ardia`). The pinned Zen Browser bundle remains packaged
-  alongside it (`components/zen/darwin.nix`, Bitwarden extension policy).
-  Tabby was retired and removed.
+  `nixos-pc` (`ardia`). Zen Browser and Tabby were retired and removed.
 - **T3 Code & agent harnesses:** `components/t3code/darwin.nix` runs the
   official `darwin-arm64` T3 Code backend on `127.0.0.1:3773` published over
   Tailscale Serve HTTPS (`https://macbook.tail2f4d27.ts.net`) so `nixos-pc`
@@ -100,23 +98,23 @@ private key or decrypted archive to the Mac merely to inspect it.
 5. Review any existing regular `~/.codex/config.toml`. Activation refuses to
    overwrite it; remove it deliberately only after confirming it is unused.
 6. Run `just darwin-eval`. This evaluates only and does not build or activate.
-7. Run a full remote build before switch. The pinned Zen bundle is
+7. Run a full remote build before switch. The pinned Ardia bundle is
    extracted on the Mac from a signed, server-staged archive.
 
 ## Build-only validation
 
 Build targets are exported independently so package failures can be isolated
-without activating nix-darwin or launching either app. The complete signed
-Apple-silicon Codex release is packaged on Linux; the pinned Zen application
+without activating nix-darwin or launching apps. The complete signed
+Apple-silicon Codex release is packaged on Linux; the pinned Ardia application
 archive is also realized there. Native archive extraction happens on the Mac:
 
 ```sh
 just darwin-build codex
-just darwin-build zen
+just darwin-build ardia
 just darwin-build macbook-system
 ```
 
-`zen` and `macbook-system` require a Darwin builder. The prebuilt
+`ardia` and `macbook-system` require a Darwin builder. The prebuilt
 application path performs native archive extraction and verifies the original
 Developer ID signature. Building or copying these paths does not activate a
 profile, launch an app, or read mutable app state.
@@ -132,7 +130,7 @@ chmod 0700 /private/tmp/build-mac-apps
 ```
 
 The helper refuses a dirty server worktree, builds the Linux-hosted target on
-the server, and prints the Mac staging path. Zen first requires its signed
+the server, and prints the Mac staging path. Ardia first requires its signed
 payload to be copied with `just darwin-copy-apps`; its final Darwin build target
 then extracts it natively.
 None of these actions activates a profile, runs Homebrew, launches apps, or
@@ -152,7 +150,7 @@ without adding the regular user to `trusted-users` or disabling signature
 checks.
 
 `components/darwin-deploy/artifacts.nix` records the signed output paths
-consumed by Darwin evaluation: Codex and the upstream Zen DMG. This
+consumed by Darwin evaluation (agent CLIs, Ardia, and Abstand). This
 prevents the Mac from evaluating or realizing Linux build-tool derivations
 merely to discover their output paths.
 `hosts/macbook/copy-apps` refuses deployment if a newly built output does not
@@ -282,7 +280,7 @@ course workspace so all CMSC 216 tasks remain available.
 
 ## Application notes
 
-Launch Nix-managed apps (Ardia, VSCodium, Zen) from `/Applications/Nix Apps`.
+Launch Nix-managed apps (Ardia, VSCodium) from `/Applications/Nix Apps`.
 
 Tailscale remains outside this configuration after the application cutover.
 Any future Tailscale package or Serve/Funnel migration must be designed,

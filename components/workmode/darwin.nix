@@ -53,15 +53,6 @@ in
     # Materialize the profile as a store file with a runtime dependency; a path
     # into the flake source can otherwise leave a dangling /etc symlink.
     environment.etc."workmode/profiles.json".text = builtins.readFile ./profiles.json;
-    # Gecko can leave web-content accessibility inactive after a browser launch.
-    # Abstand reads that tree to identify sites; macOS Accessibility permission
-    # alone does not ensure it is available. Keep it enabled while Workmode is on.
-    system.defaults.CustomSystemPreferences."/Library/Preferences/app.zen-browser.zen".Preferences."accessibility.force_disabled" =
-      {
-        Value = -1;
-        Status = "locked";
-        Type = "number";
-      };
 
     launchd.user.agents.workmode-brick = {
       serviceConfig = {

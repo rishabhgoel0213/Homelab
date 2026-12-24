@@ -98,8 +98,8 @@ in
     browserSync = {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
-        description = "Continuously sync Zen Browser session cookies (never passwords) to nixos-pc T3 browser.";
+        default = false;
+        description = "Continuously sync legacy Zen Browser session cookies (never passwords) to nixos-pc T3 browser.";
       };
       intervalSeconds = lib.mkOption {
         type = lib.types.ints.positive;
@@ -121,8 +121,7 @@ in
       serverLauncher
       updater
       restarter
-      browserSync
-    ];
+    ] ++ lib.optional cfg.browserSync.enable browserSync;
 
     launchd.user.agents.t3code.serviceConfig = {
       Label = launchdLabel;
@@ -182,7 +181,7 @@ in
     system.activationScripts.preActivation.text = lib.mkAfter ''
       /usr/bin/codesign --verify --strict ${macbookArtifacts.t3code}/libexec/t3code/t3
       /usr/bin/install -d -m 0700 -o ${user} -g staff ${lib.escapeShellArg stateDir}
-      /usr/bin/install -d -m 0700 -o ${user} -g staff ${lib.escapeShellArg browserSyncStateDir}
+      ${lib.optionalString cfg.browserSync.enable "/usr/bin/install -d -m 0700 -o ${user} -g staff ${lib.escapeShellArg browserSyncStateDir}"}
       /usr/bin/install -d -m 0700 -o ${user} -g staff ${lib.escapeShellArg cfg.dataDir}
     '';
   };

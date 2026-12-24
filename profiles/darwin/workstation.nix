@@ -12,7 +12,6 @@
     ../../components/vscodium/darwin.nix
     ../../components/space-wallpaper/darwin.nix
     ../../components/workmode/darwin.nix
-    ../../components/zen/darwin.nix
     ../../components/ardia/darwin.nix
   ];
 }
