@@ -1,5 +1,5 @@
 {
-  claude = "/nix/store/q01s1nbkjk31nfn0fqfmh07n628y1ba0-claude-code-darwin-2.1.357";
+  claude = "/nix/store/0rgdyr2xaxm72nm2q4a34nhj2nmab5j7-claude-code-darwin-2.1.358";
   antigravity = "/nix/store/v9n70lyvp0r9c18sb8i7m0mq1sw338b1-antigravity-cli-darwin-1.6.3";
   t3code = "/nix/store/s2awg9a04pys8lrvsb42l8zhnr76034m-t3code-darwin-0.1.8-nightly.20261105.4218";
   abstand = "/nix/store/kq32rfdramadqa9qsxy43w65r738agmi-abstand-brick-archive-0.1.35-1";
