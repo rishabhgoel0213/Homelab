@@ -1,4 +1,4 @@
-"""Point T3's Antigravity provider at the Nix ACP runtime; keep other preferences.
+"""Point T3's Antigravity provider at the Nix agy CLI wrapper; keep other preferences.
 
 The runtime's store path is used, not /run/current-system: activation runs before
 that link switches, and a changed path makes T3 re-probe after each update.

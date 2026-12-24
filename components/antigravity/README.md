@@ -1,9 +1,9 @@
 # Antigravity
 
 Google's Antigravity CLI (`agy`) is installed alongside Codex and Claude Code.
-T3 Code's Antigravity provider uses a separate Google runtime, the ACP server,
-pinned here as well. Activation merges MCP definitions and global rules and
-preserves credentials, preferences and sessions. It does not sign you in.
+T3 Code's Antigravity provider runs the same pinned CLI via `agy acp`.
+Activation merges MCP definitions and global rules and preserves credentials,
+preferences and sessions. It does not sign you in.
 
 ## State
 
@@ -28,10 +28,9 @@ agy
 
 Follow the Google sign-in prompt in that terminal. In T3, open Settings →
 Providers → Antigravity and choose **Sign in with Google**. Activation enables
-the provider once and points it at the ACP runtime's Nix store path, so T3
-re-probes after every runtime update; if you disable it in T3 later,
-activation leaves it disabled. No T3 restart is
-required.
+the provider once and points it at the T3 wrapper's Nix store path, so T3
+re-probes after every runtime update. If you disable it in T3 later,
+activation leaves it disabled. No T3 restart is required.
 
 On the Mac, run `agy` and sign in separately. Credentials are not copied between
 hosts.
@@ -44,10 +43,9 @@ It uses the shared Homelab lock and the clean-checkout/commit/push/deploy flow.
 - The CLI follows Google's latest manifests for `linux_amd64` and
   `darwin_arm64`. Both must report the same version, and their sha512 values
   are pinned in `release.nix`.
-- The ACP runtime follows the pinned T3 build. T3 accepts only exact, tested
-  runtime versions, so `update.py` reads the linux-x64 URL and sha256 bundled in
-  `.#t3code`. If T3 moves to a new runtime, the next run re-pins it. T3 keeps
-  older tested versions supported, so the gap is harmless.
+- The T3 wrapper build checks `agy --version` and `agy acp --help` against the
+  Linux CLI. Keep the executable named `agy` because T3 checks the basename
+  before starting the provider.
 
 Validation failure restores unchanged candidate pins. A fresh Brick check is
 required before release edits; privileged deployment remains broker guarded.
@@ -69,9 +67,9 @@ the only update path.
   proxy. Connections to Gemini Code Assist model endpoints use the physical
   uplink (`wlo1`). The proxy uses the normal host route for other HTTPS
   destinations and leaves TLS end-to-end.
-- The ACP server's `.par` is an ELF stub with an appended Python archive.
-  Patching would corrupt it, so it is installed unmodified and runs through
-  nix-ld, which this module enables. `localharness_external` is static.
+- The T3-only wrapper forwards CLI arguments, including T3's isolated profile
+  directories. It appends the live global instructions and user memory to ACP
+  session-open requests while preserving T3's own system prompt.
 - T3 needs Node.js on its service PATH for Antigravity; the T3 module provides it.
 
 ## MCP and rules

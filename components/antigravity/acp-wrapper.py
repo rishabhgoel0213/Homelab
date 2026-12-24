@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """Transparent ACP stdio wrapper that injects Homelab's global AGENTS.md + User Memory.
 
-T3 Code launches each Antigravity instance with an isolated GEMINI_HOME and only
-passes PR-linking instructions in `_meta.antigravity.systemPrompt.append`. This
-wrapper sits beside `agy_acp_server.par` and `localharness_external`, inherits
-stdout/stderr directly, and appends the live global instructions file (which
-includes the synced User Memory block) on `session/new`, `session/load`, and
-`session/resume` requests.
+T3 Code launches the pinned agy CLI with an isolated GEMINI_HOME. Preserve
+its arguments, environment and stdout/stderr. Append live instructions on
+ACP session-open requests and pass other CLI invocations through directly.
 """
 
 import json
@@ -73,9 +70,11 @@ def transform_line(line: bytes, instructions_path: str | Path | None = None) -> 
 
 
 def main() -> int:
-    real_server = Path(__file__).resolve().parent / "agy_acp_server.par"
+    cli, *args = sys.argv[1:]
+    if args[:1] != ["acp"] or "--help" in args or "-h" in args:
+        os.execv(cli, [cli, *args])
     proc = subprocess.Popen(
-        [str(real_server), *sys.argv[1:]],
+        [cli, *args],
         stdin=subprocess.PIPE,
     )
 

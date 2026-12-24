@@ -1,8 +1,10 @@
-"""Validate MCP translation, T3 settings merge, release pin parsing and Mac release checks."""
+"""Validate the T3 CLI wrapper, settings merge, release pins and Mac release checks."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).parent
@@ -31,21 +33,6 @@ good = "/nix/store/" + "a" * 32 + "-antigravity-cli-darwin-1.5.14"
 assert str(client.validate_release({"schema": 1, "target": "darwin-arm64", "storePath": good, "version": "1.5.14"})) == good
 
 update = load("update", "update.py")
-digest = "ab" * 32
-blob = (
-    b'ANTIGRAVITY_RELEASE_VERSION = "1.4.5";\n["linux-x64", {\n\t\t\tversion: ANTIGRAVITY_RELEASE_VERSION,\n'
-    b'\t\t\turl: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.4.5-linux-x86_64.zip",\n'
-    b'\t\t\tsha256: "' + digest.encode() + b'",'
-)
-acp = update.acp_release(blob * 2)
-assert acp == ("1.4.5", "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.4.5-linux-x86_64.zip", update.sri("sha256", digest))
-for broken in (b"", blob.replace(b'= "1.4.5"', b'= "1.4.6"'), blob + blob.replace(b"ab", b"cd")):
-    try:
-        update.acp_release(broken)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("accepted ambiguous or missing T3 runtime pin")
 linux = {"version": "1.5.14", "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-123/linux-x64/cli_linux_x64.tar.gz", "sha512": "0f" * 64}
 assert update.cli_release("linux", linux)[2].startswith("sha512-")
 for field, value in (("version", '1.5.14";'), ("url", "https://example.com/cli_linux_x64.tar.gz"), ("sha512", "0f")):
@@ -55,25 +42,25 @@ for field, value in (("version", '1.5.14";'), ("url", "https://example.com/cli_l
         pass
     else:
         raise AssertionError(f"accepted malformed manifest {field}")
-rendered = update.render({"linux": update.cli_release("linux", linux), "mac": ("1.5.14", "https://mac", "sha512-m")}, acp)
-assert 'version = "1.5.14";' in rendered.splitlines()[1] and 'acpVersion = "1.4.5";' in rendered
+rendered = update.render({"linux": update.cli_release("linux", linux), "mac": ("1.5.14", "https://mac", "sha512-m")})
+assert 'version = "1.5.14";' in rendered.splitlines()[1] and "acpVersion" not in rendered
 
 with tempfile.TemporaryDirectory() as temporary:
     settings = Path(temporary) / "settings.json"
     settings.write_text(json.dumps({"idleCompaction": True, "providerInstances": {
         "claudeAgent": {"driver": "claudeAgent", "config": {"binaryPath": "/bin/claude"}},
-        "antigravity": {"driver": "antigravity", "enabled": False, "config": {"authMethod": "gemini-api-key"}},
+        "antigravity": {"driver": "antigravity", "enabled": False, "config": {"authMethod": "gemini-api-key", "binaryPath": "/old/bin/agy-acp-server"}},
     }}))
-    subprocess.run(["python3", str(root / "t3-settings.py"), str(settings), "/nix/store/acp/bin/agy-acp-server"], check=True)
+    subprocess.run(["python3", str(root / "t3-settings.py"), str(settings), "/nix/store/acp/bin/agy"], check=True)
     merged = json.loads(settings.read_text())
     assert merged["idleCompaction"] is True
     assert merged["providerInstances"]["claudeAgent"]["config"] == {"binaryPath": "/bin/claude"}
     assert merged["providerInstances"]["antigravity"] == {"driver": "antigravity", "enabled": False, "config": {
-        "authMethod": "gemini-api-key", "binaryPath": "/nix/store/acp/bin/agy-acp-server"}}
+        "authMethod": "gemini-api-key", "binaryPath": "/nix/store/acp/bin/agy"}}
     settings.write_text("{}")
-    subprocess.run(["python3", str(root / "t3-settings.py"), str(settings), "/nix/store/acp/bin/agy-acp-server"], check=True)
+    subprocess.run(["python3", str(root / "t3-settings.py"), str(settings), "/nix/store/acp/bin/agy"], check=True)
     assert json.loads(settings.read_text())["providerInstances"]["antigravity"] == {
-        "driver": "antigravity", "enabled": True, "config": {"binaryPath": "/nix/store/acp/bin/agy-acp-server"}}
+        "driver": "antigravity", "enabled": True, "config": {"binaryPath": "/nix/store/acp/bin/agy"}}
 
     wrapper = load("acp_wrapper", "acp-wrapper.py")
     inst = Path(temporary) / "AGENTS.md"
@@ -103,3 +90,25 @@ with tempfile.TemporaryDirectory() as temporary:
     # Missing instructions file fails open verbatim
     assert wrapper.transform_line(req, Path(temporary) / "missing.md") == req
 
+    # Exercise T3's actual argv with a stand-in CLI. Probes must not wait for ACP input.
+    cli = Path(temporary) / "agy"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "print(json.dumps(sys.argv[1:]), flush=True)\n"
+        "if sys.argv[1:2] == ['acp'] and '--help' not in sys.argv:\n"
+        "    sys.stdout.buffer.write(sys.stdin.buffer.read())\n"
+    )
+    cli.chmod(0o700)
+    command = [sys.executable, str(root / "acp-wrapper.py"), str(cli)]
+    for args in (["--version"], ["acp", "--help"]):
+        with subprocess.Popen(command + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as probe:
+            assert probe.wait(timeout=5) == 0
+            assert json.loads(probe.stdout.read()) == args
+    args = ["acp", "--gemini-dir", temporary, "--app-data-dir", "antigravity-acp"]
+    output = subprocess.check_output(
+        command + args, input=req + prompt_req, timeout=5,
+        env={**os.environ, "HOMELAB_ANTIGRAVITY_INSTRUCTIONS": str(inst)},
+    )
+    argv, opened, prompt = output.splitlines(keepends=True)
+    assert json.loads(argv) == args and json.loads(opened) == out and prompt == prompt_req

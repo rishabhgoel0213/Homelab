@@ -1,9 +1,4 @@
-"""Pin the Antigravity CLI and T3's ACP runtime, validating before tools/auto-update commits.
-
-The CLI follows Google's latest manifests. The ACP runtime follows the exact
-release bundled in the pinned T3 package, because T3 supports only tested
-runtime versions.
-"""
+"""Pin the Antigravity CLI used by both the terminal and T3 Code."""
 import base64
 import json
 import os
@@ -16,12 +11,6 @@ import urllib.request
 MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
 CLI_URL = r"https://storage\.googleapis\.com/antigravity-public/antigravity-cli/{version}-[0-9]+/{path}"
 PLATFORMS = {"linux": ("linux_amd64", "linux-x64/cli_linux_x64.tar.gz"), "mac": ("darwin_arm64", "darwin-arm/cli_mac_arm64.tar.gz")}
-ACP_ENTRY = re.compile(
-    rb'\["linux-x64",\s*\{\s*version:\s*ANTIGRAVITY_RELEASE_VERSION,\s*'
-    rb'url:\s*"(https://dl\.google\.com/agy-extensions/releases/linux/agy-acp-server-([0-9]+\.[0-9]+\.[0-9]+)-linux-x86_64\.zip)",\s*'
-    rb'sha256:\s*"([0-9a-f]{64})"'
-)
-ACP_VERSION = re.compile(rb'ANTIGRAVITY_RELEASE_VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"')
 
 
 def fetch(url):
@@ -42,19 +31,8 @@ def cli_release(name, manifest):
     return version, manifest["url"], sri("sha512", manifest["sha512"])
 
 
-def acp_release(binary):
-    """Return (version, url, SRI hash) of the linux-x64 runtime a T3 binary installs."""
-    entries = set(ACP_ENTRY.findall(binary))
-    versions = set(ACP_VERSION.findall(binary))
-    assert len(entries) == 1 and len(versions) == 1, "T3 Antigravity runtime pin not found exactly once"
-    url, version, digest = entries.pop()
-    assert version == versions.pop(), "T3 Antigravity runtime URL and version disagree"
-    return version.decode(), url.decode(), sri("sha256", digest.decode())
-
-
-def render(cli, acp):
+def render(cli):
     (version, linux_url, linux_hash), (_, mac_url, mac_hash) = cli["linux"], cli["mac"]
-    acp_version, acp_url, acp_hash = acp
     return (
         "{\n"
         f'  version = "{version}";\n'
@@ -62,9 +40,6 @@ def render(cli, acp):
         f'  linuxHash = "{linux_hash}";\n'
         f'  macUrl = "{mac_url}";\n'
         f'  macHash = "{mac_hash}";\n'
-        f'  acpVersion = "{acp_version}";\n'
-        f'  acpUrl = "{acp_url}";\n'
-        f'  acpHash = "{acp_hash}";\n'
         "}\n"
     )
 
@@ -83,12 +58,10 @@ def main(target):
     repo = Path(os.environ.get("HOMELAB_DEV_ROOT", "/home/rishabh/Projects/Homelab"))
     cli = {name: cli_release(name, json.loads(fetch(f"{MANIFESTS}/{platform}.json"))) for name, (platform, _) in PLATFORMS.items()}
     assert cli["linux"][0] == cli["mac"][0], "Linux and Mac CLI releases differ; retry later"
-    t3 = Path(nix_build(repo, ".#t3code", "--print-out-paths"))
-    acp = acp_release((t3 / "libexec/t3code/t3").read_bytes())
     pin = repo / "components/antigravity/release.nix"
     manifest = repo / "components/darwin-deploy/artifacts.nix"
     original = {p: p.read_text() for p in (pin, manifest)}
-    candidates = {pin: render(cli, acp)}
+    candidates = {pin: render(cli)}
     if candidates[pin] == original[pin]:
         return
     try:

@@ -4,7 +4,7 @@ let
   proxyPort = "3879";
   directProxy = "http://127.0.0.1:${proxyPort}";
   package = pkgs.callPackage ./package.nix { inherit directProxy; };
-  acp = pkgs.callPackage ./acp-package.nix { inherit directProxy; };
+  acp = pkgs.callPackage ./acp-package.nix { cli = package; };
   # agy always uses $HOME/.gemini; keep that home in managed state like Claude's.
   stateDir = "${paths.stateRoot}/antigravity";
   geminiHome = "${paths.userHome}/.gemini";
@@ -13,10 +13,7 @@ in
 {
   environment.systemPackages = [
     package
-    acp
   ];
-  # The ACP runtime's .par cannot be patched; nix-ld runs it unmodified.
-  programs.nix-ld.enable = true;
   systemd.services.antigravity-direct-proxy = {
     description = "Route Antigravity model API requests over the ISP uplink";
     wantedBy = [ "multi-user.target" ];
@@ -49,7 +46,7 @@ in
     ];
     text = ''
       if [ -d ${paths.t3codeState}/userdata ]; then
-        ${runuser} ${pkgs.python3}/bin/python3 ${./t3-settings.py} ${paths.t3codeState}/userdata/settings.json ${acp}/bin/agy-acp-server
+        ${runuser} ${pkgs.python3}/bin/python3 ${./t3-settings.py} ${paths.t3codeState}/userdata/settings.json ${acp}/bin/agy
       fi
     '';
   };
@@ -86,7 +83,7 @@ in
       ExecStart = "${paths.opsRoot}/components/antigravity/bin/auto-update";
     };
   };
-  # After t3code-auto-update (06:00) so the ACP runtime follows a same-day T3 bump.
+  # Stagger CLI updates after t3code-auto-update (06:00).
   systemd.timers.antigravity-auto-update = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
