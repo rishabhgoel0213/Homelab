@@ -5,15 +5,16 @@
   makeWrapper,
   musl,
   stdenv,
+  vulkan-loader,
   target ? "linux-x64",
 }:
 
 let
-  version = "0.1.8-nightly.20261105.4218";
-  linuxHash = "sha256-sgZfU1I/dzNMTg7qr7mw0iPEsC7DuRbF+z6eHHeMzMw=";
-  macHash = "sha256-fSozhW5V1Xb8QfJne0Fd18OuBRHejAbzn7yglOAZZ+I=";
-  mobileApkName = "t3code-android-internal-2.2.0-743.apk";
-  mobileApkHash = "sha256-9DxUOUlgP8a2nMjcu+5/0g/tLP097WtmT/TKjmBO4CY=";
+  version = "0.1.18-nightly.20261224.6746";
+  linuxHash = "sha256-8oxsR5HOPL5uzMeHS6iMT//ZGtmXpcJFKJ3eOSs8SOk=";
+  macHash = "sha256-PR9e43zw0qqy5/xjZ65+wqYR2E2caOnKKs8oJuhLGtI=";
+  mobileApkName = "t3code-android-internal-2.6.3-879.apk";
+  mobileApkHash = "sha256-lVo5hRP2RS/t159RCSwnm6gfeQ+c7obyOo6Hyiuzkaw=";
   mac = target == "darwin-arm64";
 in
 stdenv.mkDerivation {
@@ -30,6 +31,7 @@ stdenv.mkDerivation {
   buildInputs = lib.optionals (!mac) [
     stdenv.cc.cc.lib
     musl
+    vulkan-loader
   ];
   dontBuild = true;
   dontAutoPatchelf = true;

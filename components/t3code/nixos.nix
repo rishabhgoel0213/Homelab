@@ -107,6 +107,7 @@ in
       after = [ "network-online.target" ];
       path = with pkgs; [
         bash
+        cloudflared
         ffmpeg
         poppler-utils
         nodejs
@@ -132,6 +133,7 @@ in
         DISABLE_AUTOUPDATER = "1";
         HOME = homelab.paths.userHome;
         SHELL = "${pkgs.bash}/bin/bash";
+        T3CODE_CLOUDFLARED_PATH = "${pkgs.cloudflared}/bin/cloudflared";
         T3CODE_HOME = stateDir;
       };
       serviceConfig = {
