@@ -16,6 +16,17 @@ ACCENTS = {
 }
 
 CSS = """
+/* The thread list also inherits general surface and toolbar colors. */
+html[data-theme-id] [data-app-sidebar] {
+  --background:#000; --app-chrome-background:#000; --toolbar-background:#000;
+  --card:#000; --surface-raised:#141414; --toolbar-control:#141414;
+  --foreground:#ededed; --card-foreground:#ededed; --toolbar-foreground:#ededed;
+  --muted:#181818; --muted-foreground:#aaa; --secondary-label:#aaa;
+  --accent:#222; --accent-foreground:#fff; --secondary:#181818;
+  --border:#242424; --input:#333; --ring:#bbb; --icon-muted:#aaa;
+  background:#000!important;
+}
+[data-app-sidebar] .sidebar-stage-backdrop { display:none!important }
 [data-slot="sidebar"],[data-slot="sidebar-inner"] { background:#000!important }
 [data-slot="sidebar"]::before,[data-slot="sidebar"]::after,
 [data-slot="sidebar-inner"]::before,[data-slot="sidebar-inner"]::after { background:none!important }
@@ -50,10 +61,13 @@ def theme(svg):
         "accent": accent,
         "colors": {
             "sidebar": "#000000",
-            "sidebarRowSelected": tint(0.10),
-            "sidebarRowActive": tint(0.10),
-            "sidebarRowHover": sky,
-            "sidebarBorder": tint(0.09),
+            "sidebarForeground": "#ededed",
+            "sidebarMutedForeground": "#aaaaaa",
+            "sidebarControlSurface": "#141414",
+            "sidebarRowSelected": "#202020",
+            "sidebarRowActive": "#1a1a1a",
+            "sidebarRowHover": "#121212",
+            "sidebarBorder": "#242424",
             "chrome": ink,
             "toolbar": sky,
             "toolbarBorder": tint(0.17),
