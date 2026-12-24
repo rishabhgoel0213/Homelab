@@ -32,6 +32,10 @@ the provider once and points it at the T3 wrapper's Nix store path, so T3
 re-probes after every runtime update. If you disable it in T3 later,
 activation leaves it disabled. No T3 restart is required.
 
+After migrating from the standalone ACP server, use **Sign in with Google**
+once in T3. The CLI uses its own OAuth storage in the instance profile.
+Leave the old ACP credential and the separate terminal login in place.
+
 On the Mac, run `agy` and sign in separately. Credentials are not copied between
 hosts.
 

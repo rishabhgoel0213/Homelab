@@ -96,7 +96,9 @@ with tempfile.TemporaryDirectory() as temporary:
         f"#!{sys.executable}\n"
         "import json, sys\n"
         "print(json.dumps(sys.argv[1:]), flush=True)\n"
-        "if sys.argv[1:2] == ['acp'] and '--help' not in sys.argv:\n"
+        "if '--login' in sys.argv:\n"
+        "    assert sys.stdin.readline().strip() == 'example'\n"
+        "elif sys.argv[1:2] == ['acp'] and '--help' not in sys.argv:\n"
         "    sys.stdout.buffer.write(sys.stdin.buffer.read())\n"
     )
     cli.chmod(0o700)
@@ -106,6 +108,15 @@ with tempfile.TemporaryDirectory() as temporary:
             assert probe.wait(timeout=5) == 0
             assert json.loads(probe.stdout.read()) == args
     args = ["acp", "--gemini-dir", temporary, "--app-data-dir", "antigravity-acp"]
+    # T3 waits for login to exit before closing stdin.
+    with subprocess.Popen(command + args + ["--login"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as login:
+        login.stdin.write(b"example\n")
+        login.stdin.flush()
+        try:
+            assert login.wait(timeout=5) == 0
+            assert json.loads(login.stdout.read()) == args + ["--login"]
+        finally:
+            login.stdin.close()
     output = subprocess.check_output(
         command + args, input=req + prompt_req, timeout=5,
         env={**os.environ, "HOMELAB_ANTIGRAVITY_INSTRUCTIONS": str(inst)},

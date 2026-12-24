@@ -71,7 +71,8 @@ def transform_line(line: bytes, instructions_path: str | Path | None = None) -> 
 
 def main() -> int:
     cli, *args = sys.argv[1:]
-    if args[:1] != ["acp"] or "--help" in args or "-h" in args:
+    # T3 keeps stdin open while waiting for interactive login to exit.
+    if args[:1] != ["acp"] or {"--login", "--help", "-h"}.intersection(args):
         os.execv(cli, [cli, *args])
     proc = subprocess.Popen(
         [cli, *args],
