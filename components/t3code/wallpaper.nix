@@ -4,7 +4,9 @@ let
   scenes = pkgs.runCommand "dusk-landscapes" { } ''
     mkdir "$out"
     for svg in ${./wallpapers}/*.svg; do
-      ${pkgs.librsvg}/bin/rsvg-convert "$svg" -o "$out/$(basename "$svg" .svg).png"
+      base="$out/$(basename "$svg" .svg)"
+      ${pkgs.librsvg}/bin/rsvg-convert "$svg" -o "$base.png"
+      ${pkgs.python3}/bin/python3 ${./bin/landscape-theme.py} "$svg" > "$base.json"
     done
   '';
 in
