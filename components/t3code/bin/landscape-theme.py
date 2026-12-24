@@ -37,6 +37,7 @@ html[data-theme-id] [data-app-sidebar] {
 [data-slot="composer-host"],[data-chat-composer-form],
 [data-thread-details-card] { background-color:var(--card)!important }
 .chat-markdown-codeblock { background-color:var(--code-background)!important }
+[data-thread-terminal-drawer] { background:#000!important }
 """
 
 
@@ -83,7 +84,7 @@ def theme(svg):
             "input": tint(0.24),
             "focus": accent,
             "codeBackground": ink,
-            "terminalBackground": ink,
+            "terminalBackground": "#000000",
             "terminalCursor": accent,
             "text": mix("#ffffff", accent, 0.18),
             "textMuted": mix("#b5b5b5", accent, 0.28),
