@@ -15,6 +15,12 @@ let
   macHash = "sha256-PR9e43zw0qqy5/xjZ65+wqYR2E2caOnKKs8oJuhLGtI=";
   mobileApkName = "t3code-android-internal-2.6.3-879.apk";
   mobileApkHash = "sha256-lVo5hRP2RS/t159RCSwnm6gfeQ+c7obyOo6Hyiuzkaw=";
+  # The host cloudflared predates T3 Connect's minimum (2026.10.3).
+  relayClient = fetchurl {
+    url = "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64";
+    hash = "sha256-9qKJavuXPmc+0DItRXv4WkYBz5OV+Tb8auH3vdCyrRA=";
+    executable = true;
+  };
   mac = target == "darwin-arm64";
 in
 stdenv.mkDerivation {
@@ -53,7 +59,7 @@ stdenv.mkDerivation {
       else
         ''
           autoPatchelf "$out/libexec/t3code"
-          makeWrapper "$out/libexec/t3code/t3" "$out/bin/t3"
+          makeWrapper "$out/libexec/t3code/t3" "$out/bin/t3" --set T3CODE_CLOUDFLARED_PATH "${relayClient}"
           ln -s t3 "$out/bin/t3code"
         ''
     }
