@@ -1,0 +1,18 @@
+# T3 watches its theme directory. Only expose complete images to the watcher.
+rotate_wallpaper() {
+  local source=$1 target=$2/dusk-rotation.png scene tmp
+  local -a order
+  mapfile -t order < <(shuf -e "$source"/*.png)
+  for scene in "${order[@]}"; do
+    if ! cmp -s "$scene" "$target"; then
+      tmp=$(mktemp "$target.XXXXXXXX")
+      if ! cp "$scene" "$tmp" || ! mv -fT "$tmp" "$target"; then
+        rm -f "$tmp"
+        return 1
+      fi
+      echo "Selected $(basename "$scene" .png)"
+      return 0
+    fi
+  done
+  return 1
+}

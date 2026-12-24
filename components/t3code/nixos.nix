@@ -75,6 +75,7 @@ let
   '';
 in
 {
+  imports = [ ./wallpaper.nix ];
   options.homelab.t3code = {
     enable = lib.mkEnableOption "T3 Code private coding-agent web UI";
     port = lib.mkOption {
