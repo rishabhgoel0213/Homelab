@@ -39,11 +39,18 @@ function openHomelabPresets(host, button) {
   const catalog = entries().filter(e => models(e.instanceId).length);
   if (!catalog.length) return false;
 
+  // Prefer T3's reasoning role. ACP providers can also report a native
+  // option ID such as Antigravity's thought_level without a role.
+  const effortIds = new Set([
+    "reasoningeffort", "effort", "reasoning", "variant", "thinking", "thinkinglevel",
+    "thinkingeffort", "thoughtlevel",
+  ]);
   function descriptor(id, slug) {
     const entry = entries().find(e => e.instanceId === id);
     const model = entry?.snapshot?.models?.find(m => m.slug === slug);
-    return model?.capabilities?.optionDescriptors?.find(d =>
-      d.type === "select" && /^(reasoningEffort|effort|thinkingLevel|thinkingEffort)$/i.test(d.id));
+    const selects = model?.capabilities?.optionDescriptors?.filter(d => d.type === "select") ?? [];
+    return selects.find(d => d.role === "reasoning") ??
+      selects.find(d => effortIds.has(d.id.replaceAll("_", "").toLowerCase()));
   }
   function effortChoice(stop) {
     return descriptor(stop.id, stop.model)?.options.find(o => o.id === stop.effort);
