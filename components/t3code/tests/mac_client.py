@@ -1,8 +1,10 @@
-"""Validate Mac T3 Code signed-release checks, nightly ordering, and serve arguments."""
+"""Validate Mac T3 Code signed-release checks, nightly ordering, HTTPS fetch, and serve arguments."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,6 +91,49 @@ class MacClientTests(unittest.TestCase):
                 "--no-browser",
                 "--log-ws-events",
             ],
+        )
+
+    def test_fetch_release_prefers_https_url_over_ssh(self):
+        payload = {"schema": 1, "target": "darwin-arm64", "version": "0.1.18-nightly.20261225.6774"}
+        cfg = {
+            "releaseUrl": "https://updates.internal.therealrishabh.com/mac/current.json",
+            "curl": "/nix/store/fake/bin/curl",
+            "ssh": "/usr/bin/ssh",
+            "sshHost": "rishabh@nixos-pc",
+            "releaseFile": "/srv/state/t3code-mac-release/current.json",
+        }
+        with mock.patch.object(self.client, "output", return_value=json.dumps(payload)) as out_mock:
+            result = self.client.fetch_release(cfg)
+        self.assertEqual(result, payload)
+        out_mock.assert_called_once_with(
+            [
+                "/nix/store/fake/bin/curl",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--max-time",
+                "15",
+                "https://updates.internal.therealrishabh.com/mac/current.json",
+            ]
+        )
+
+    def test_copy_package_prefers_https_cache_url(self):
+        cfg = {
+            "nix": "/nix/store/fake/bin/nix",
+            "cacheUrl": "https://updates.internal.therealrishabh.com/mac/cache",
+            "sshHost": "rishabh@nixos-pc",
+        }
+        with mock.patch.object(self.client, "execute") as exec_mock:
+            self.client.copy_package(cfg, Path("/nix/store/abc-t3code-darwin-0.1.18"))
+        exec_mock.assert_called_once_with(
+            [
+                "/nix/store/fake/bin/nix",
+                "copy",
+                "--from",
+                "https://updates.internal.therealrishabh.com/mac/cache",
+                "/nix/store/abc-t3code-darwin-0.1.18",
+            ],
+            timeout=900,
         )
 
 

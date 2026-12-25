@@ -20,12 +20,18 @@ let
       tailscaleServe = cfg.tailscaleServe;
       tailscaleServePort = cfg.tailscaleServePort;
       bootstrap = macbookArtifacts.t3code;
+      releaseUrl = "https://updates.internal.therealrishabh.com/mac/current.json";
+      cacheUrl = "https://updates.internal.therealrishabh.com/mac/cache";
+      curl = "${pkgs.curl}/bin/curl";
       ssh = "${pkgs.openssh}/bin/ssh";
       sshHost = "rishabh@nixos-pc";
       releaseFile = "/srv/state/t3code-mac-release/current.json";
       nix = "${config.nix.package}/bin/nix";
       nixEnv = "${config.nix.package}/bin/nix-env";
       publicKey = lib.removeSuffix "\n" (builtins.readFile ../darwin-deploy/cache-public-key.txt);
+      autoRestart = cfg.autoRestart.enable;
+      idleSeconds = cfg.autoRestart.idleSeconds;
+      idleRestart = "${./idle-restart.py}";
     }
   );
   command =
@@ -95,6 +101,18 @@ in
       default = "${userHome}/.local/state/t3code";
       description = "T3 Code data directory (T3CODE_HOME).";
     };
+    autoRestart = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Automatically restart the Mac T3 Code LaunchAgent onto a newly installed nightly once idle.";
+      };
+      idleSeconds = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 300;
+        description = "Minimum seconds since the last agent run activity before an idle restart occurs.";
+      };
+    };
     browserSync = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -147,16 +165,22 @@ in
       Label = "com.therealrishabh.t3code-update";
       ProgramArguments = [ "${updater}/bin/t3code-update" ];
       RunAtLoad = true;
-      StartInterval = 1800;
+      StartInterval = 900;
       ProcessType = "Background";
       StandardOutPath = "${stateDir}/update.log";
       StandardErrorPath = "${stateDir}/update.err";
-      EnvironmentVariables.PATH = "${
-        lib.makeBinPath [
-          pkgs.openssh
-          config.nix.package
-        ]
-      }:/usr/bin:/bin";
+      EnvironmentVariables = {
+        HOME = userHome;
+        SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+        NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+        PATH = "${
+          lib.makeBinPath [
+            pkgs.curl
+            pkgs.openssh
+            config.nix.package
+          ]
+        }:/usr/bin:/bin";
+      };
     };
 
     launchd.user.agents.t3code-browser-sync = lib.mkIf cfg.browserSync.enable {

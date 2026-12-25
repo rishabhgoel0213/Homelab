@@ -83,20 +83,37 @@ require downloading and installing a new APK. A signature mismatch with an old
 custom build may require uninstalling that phone app first; save any local drafts
 before uninstalling. Server conversations and project files stay on the server.
 
-Deployments preserve the running T3 Code service and its active sessions.
-As with Codex remote control, `restartIfChanged = false` defers package and
-service changes until a manual `brick-admin run systemctl restart t3code.service` or a
-reboot. Restart manually when sessions can safely be interrupted. Automatic
-recovery after a process failure remains enabled.
+Deployments preserve the running T3 Code service and its active sessions
+(`restartIfChanged = false`). Instead of restarting mid-turn during deployment,
+`t3code-idle-restart.timer` runs every 15 minutes and automatically restarts
+`t3code.service` once the deployed package differs from the running process
+and no agent runs, pending approval/input prompts, or durable workflows are
+active (with a 5-minute cooldown since the last run activity). You can still
+inspect or restart manually with `t3code-idle-restart --dry-run` or
+`brick-admin run systemctl restart t3code.service`. Automatic recovery after a
+process failure remains enabled.
+
+## Peer-environment link keepalive
+
+T3 Code renews peer-environment links on a 30-day sliding window whenever an
+authenticated `/mcp` or peer-thread request succeeds (`t3-link-expires-at`),
+but unauthenticated status probes do not extend the session. To prevent linked
+machines (such as the MacBook) from lapsing during >30-day idle stretches,
+`t3code-peer-keepalive.timer` runs every 4 hours as `rishabh`. For any active
+linked peer with fewer than 25 days remaining, it verifies `environmentId` on
+`/.well-known/t3/environment`, sends a single authenticated MCP `initialize`
+(followed by `DELETE /mcp`), and records the renewed `expires_at` in
+`peer_environment_links`. Sleeping/unreachable peers are skipped without error
+and retried on the next tick.
 
 ## Linux web dependencies
 
 The service provides nix-ld libraries for upstream's version-matched downloaded
 Chrome headless shell, keeping its sandbox enabled. PDF preview is supplied by
 upstream's client; Poppler utilities and FFmpeg are also available.
-After deployment, finish active turns and run
-`brick-admin run systemctl restart t3code.service` to pick up the new service
-environment (with the phone unbricked).
+After deployment, `t3code-idle-restart.timer` picks up the new service
+environment automatically once idle, or you can restart immediately with
+`brick-admin run systemctl restart t3code.service` (with the phone unbricked).
 
 ## MacBook backend server and multidevice linking
 
@@ -105,15 +122,18 @@ environment (with the phone unbricked).
 T3 Code server and CLI on the MacBook so T3 Code's multidevice and linked-environment features
 work directly without relying on SSH.
 
-- **Packaging and signed updates:** `package.nix` builds `.#macbook-t3code` on `nixos-pc` with
-  `dontFixup = true` to preserve upstream's macOS code signature and pins the store path in
-  `components/darwin-deploy/artifacts.nix`. `just t3code-update` advances the Linux, Mac, and
-  Android APK pins together. `just t3code-auto-update` (and `just t3code-publish-mac`) signs and
-  publishes the Mac package to `/srv/state/t3code-mac-release/current.json`. On the MacBook, the
-  `com.therealrishabh.t3code-update` LaunchAgent checks every 30 minutes, verifies the Nix
-  signature and `codesign --verify --strict`, and atomically updates its user profile without
-  interrupting active sessions. Run `t3code-restart` on the MacBook when ready to restart the
-  server onto a newly downloaded nightly.
+- **Packaging, HTTPS signed cache, and idle-safe restarts:** `package.nix` builds `.#macbook-t3code`
+  on `nixos-pc` with `dontFixup = true` to preserve upstream's macOS code signature and pins the
+  store path in `components/darwin-deploy/artifacts.nix`. `just t3code-update` advances the Linux,
+  Mac, and Android APK pins together. `just t3code-auto-update` (and `just t3code-publish-mac`)
+  signs the Mac closure, publishes a static Nix binary cache and manifest under
+  `/srv/state/t3code-mac-release`, and serves them exclusively over the tailnet at
+  `https://updates.internal.therealrishabh.com/mac/{current.json,cache/*}` (avoiding background
+  Tailscale SSH checks). On the MacBook, the `com.therealrishabh.t3code-update` LaunchAgent checks
+  every 15 minutes, verifies the Nix signature and `codesign --verify --strict`, atomically updates
+  its user profile, and automatically restarts `com.therealrishabh.t3code` once idle (no active
+  runs, pending prompts, or workflows, and 5 minutes since the last run). You can still force an
+  immediate restart with `t3code-restart`.
 - **Runtime service and state:** The `com.therealrishabh.t3code` LaunchAgent runs `t3code-server`,
   which binds strictly to loopback (`127.0.0.1:3773`) with `T3CODE_HOME=~/.local/state/t3code`
   (keeping the backend isolated from any stale `~/.t3` state and free of spaces in worktree paths).

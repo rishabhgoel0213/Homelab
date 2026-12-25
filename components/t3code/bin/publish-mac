@@ -22,17 +22,38 @@ public_key="$(<"$repo/components/darwin-deploy/cache-public-key.txt")"
 nix store sign --recursive --key-file "$key" "$output"
 nix store verify --sigs-needed 1 --trusted-public-keys "$public_key" "$output"
 install -d -m 0755 "$state" "$state/gcroots"
+previous=""
 if [[ -L "$state/gcroots/current" ]]; then
   previous="$(readlink -f "$state/gcroots/current")"
   if [[ "$previous" != "$output" ]]; then
     nix-store --add-root "$state/gcroots/previous" --indirect --realise "$previous" >/dev/null
+  else
+    previous=""
   fi
 fi
 nix-store --add-root "$state/gcroots/current" --indirect --realise "$output" >/dev/null
+staging_cache="$(mktemp -d "$state/.cache.XXXXXX")"
 pending="$(mktemp "$state/.release.XXXXXX")"
-trap 'rm -f "$pending"' EXIT
+trap 'rm -rf "$staging_cache" "$pending"' EXIT
+nix copy --to "file://$staging_cache" "$output"
+if [[ -n "$previous" && -e "$previous" ]]; then
+  nix copy --to "file://$staging_cache" "$previous" || true
+fi
+output_hash="${output#/nix/store/}"
+output_hash="${output_hash%%-*}"
+grep -q '^Sig: nixos-pc-macbook-1:' "$staging_cache/$output_hash.narinfo"
+chmod -R a+rX "$staging_cache"
+old_cache=""
+if [[ -d "$state/cache" ]]; then
+  old_cache="$(mktemp -u "$state/.cache-old.XXXXXX")"
+  mv "$state/cache" "$old_cache"
+fi
+mv "$staging_cache" "$state/cache"
+if [[ -n "$old_cache" ]]; then
+  rm -rf "$old_cache"
+fi
 jq -n --arg version "$version" --arg storePath "$output" \
   '{schema: 1, target: "darwin-arm64", version: $version, storePath: $storePath}' > "$pending"
 chmod 0644 "$pending"
 mv -f "$pending" "$state/current.json"
-echo "Published signed Mac T3 Code $version: $output" >&2
+echo "Published signed Mac T3 Code $version (HTTPS cache + manifest): $output" >&2

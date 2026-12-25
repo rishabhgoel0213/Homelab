@@ -88,6 +88,74 @@ def verify_mac(package, version):
         raise RuntimeError(f"Unexpected T3 Code version: {actual}")
 
 
+def fetch_release(config):
+    release_url = config.get("releaseUrl")
+    if release_url:
+        curl = config.get("curl") or shutil.which("curl") or "/usr/bin/curl"
+        raw = output([curl, "--fail", "--silent", "--show-error", "--max-time", "15", release_url])
+        return json.loads(raw)
+    return json.loads(
+        output(ssh_args(config) + [config["sshHost"], "cat", config["releaseFile"]])
+    )
+
+
+def copy_package(config, package):
+    cache_url = config.get("cacheUrl")
+    if cache_url:
+        execute(
+            [
+                config["nix"],
+                "copy",
+                "--from",
+                cache_url,
+                str(package),
+            ],
+            timeout=900,
+        )
+        return
+    environment = os.environ | {
+        "NIX_SSHOPTS": "-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes"
+    }
+    execute(
+        [
+            config["nix"],
+            "copy",
+            "--from",
+            f"ssh-ng://{config['sshHost']}",
+            str(package),
+        ],
+        env=environment,
+        timeout=900,
+    )
+
+
+def maybe_idle_restart(config, package):
+    if not config.get("autoRestart"):
+        return
+    idle_restart = config.get("idleRestart")
+    if not idle_restart:
+        return
+    metadata = json.loads((package / "t3code-package.json").read_text())
+    version = metadata["version"]
+    args = [
+        sys.executable,
+        idle_restart,
+        "--platform",
+        "launchd",
+        "--label",
+        config["launchdLabel"],
+        "--state-dir",
+        config["dataDir"],
+        "--port",
+        str(config["port"]),
+        "--expected-version",
+        version,
+        "--idle-seconds",
+        str(config.get("idleSeconds", 300)),
+    ]
+    subprocess.run(args, check=False, timeout=90)
+
+
 def update(config):
     state = Path(config["stateDir"])
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -97,33 +165,19 @@ def update(config):
         except BlockingIOError:
             print("Another T3 Code update is running.")
             return
-        release = json.loads(
-            output(ssh_args(config) + [config["sshHost"], "cat", config["releaseFile"]])
-        )
+        release = fetch_release(config)
         package = validate_release(release)
         current = selected_package(config)
         if current == package:
             print(f"T3 Code is current at {release['version']}.")
+            maybe_idle_restart(config, current)
             return
         current_version = json.loads((current / "t3code-package.json").read_text())[
             "version"
         ]
         if version_key(release["version"]) < version_key(current_version):
             raise RuntimeError("Refusing an automatic T3 Code downgrade")
-        environment = os.environ | {
-            "NIX_SSHOPTS": "-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes"
-        }
-        execute(
-            [
-                config["nix"],
-                "copy",
-                "--from",
-                f"ssh-ng://{config['sshHost']}",
-                str(package),
-            ],
-            env=environment,
-            timeout=900,
-        )
+        copy_package(config, package)
         # A temporary profile roots the candidate while checking native signing.
         # It is never selected by the launcher; failed verification leaves the
         # active profile untouched. Future attempts replace this candidate root.
@@ -152,8 +206,7 @@ def update(config):
         )
         verify_mac(package, release["version"])
         # nix-env switches the dedicated user profile atomically and retains
-        # generations/GC roots. The running backend keeps active sessions alive
-        # until explicitly restarted with t3code-restart.
+        # generations/GC roots.
         execute(
             [
                 config["nixEnv"],
@@ -164,9 +217,15 @@ def update(config):
             ],
             timeout=60,
         )
-        print(
-            f"Installed T3 Code {release['version']}. Run 't3code-restart' when ready to restart the server."
-        )
+        if config.get("autoRestart"):
+            print(
+                f"Installed T3 Code {release['version']}. Checking whether the running server is idle to restart."
+            )
+            maybe_idle_restart(config, package)
+        else:
+            print(
+                f"Installed T3 Code {release['version']}. Run 't3code-restart' when ready to restart the server."
+            )
 
 
 def wait_for_tailscale(timeout_seconds=15):

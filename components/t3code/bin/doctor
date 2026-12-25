@@ -8,6 +8,8 @@ curl --fail --silent --show-error http://127.0.0.1:3773/ >/dev/null
 curl --fail --silent --show-error https://t3code.internal.therealrishabh.com/ >/dev/null
 
 systemctl is-active --quiet t3code-auto-update.timer
+systemctl is-active --quiet t3code-idle-restart.timer
+systemctl is-active --quiet t3code-peer-keepalive.timer
 version="$("$t3_bin" --version)"
 version="${version#t3 v}"
 curl --fail --silent --show-error --max-time 10 \
@@ -16,4 +18,4 @@ curl --fail --silent --show-error --max-time 10 \
 curl --fail --silent --show-error --head --max-time 10 \
   https://updates.internal.therealrishabh.com/nightly.apk >/dev/null
 "$t3_bin" --version
-printf 'Official T3 Code service, matching Android APK, private routes, and nightly timer are healthy.\n'
+printf 'Official T3 Code service, matching Android APK, private routes, idle-restart, peer keepalive, and nightly timer are healthy.\n'
