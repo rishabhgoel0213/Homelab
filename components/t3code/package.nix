@@ -10,9 +10,9 @@
 }:
 
 let
-  version = "0.1.18-nightly.20261224.6746";
-  linuxHash = "sha256-8oxsR5HOPL5uzMeHS6iMT//ZGtmXpcJFKJ3eOSs8SOk=";
-  macHash = "sha256-PR9e43zw0qqy5/xjZ65+wqYR2E2caOnKKs8oJuhLGtI=";
+  version = "0.1.18-nightly.20261225.6774";
+  linuxHash = "sha256-i6F71X5H4V8pImwoGrr88UDzRQglIPqfLPK66iNwbF8=";
+  macHash = "sha256-KihIShGIHhuMT8odoBxdckWWZsWMuu+6AfNzXVEYXqA=";
   mobileApkName = "t3code-android-internal-2.6.3-879.apk";
   mobileApkHash = "sha256-lVo5hRP2RS/t159RCSwnm6gfeQ+c7obyOo6Hyiuzkaw=";
   # The host cloudflared predates T3 Connect's minimum (2026.10.3).
