@@ -106,12 +106,18 @@ function openHomelabPresets(host, button) {
   const matched = stops[last] && active(stops[last]) ? last : stops.findIndex(active);
   slider.value = Math.max(0, matched);
 
+  // Keep the rail still when the selected model changes the trigger width.
+  let anchorLeft = button.getBoundingClientRect().left;
+  function reposition() {
+    anchorLeft = button.getBoundingClientRect().left;
+    position();
+  }
   function position() {
     const rect = button.getBoundingClientRect();
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     const top = rect.top >= height + 10 ? rect.top - height - 8 : rect.bottom + 8;
-    panel.style.left = Math.max(10, Math.min(rect.left, innerWidth - width - 10)) + "px";
+    panel.style.left = Math.max(10, Math.min(anchorLeft, innerWidth - width - 10)) + "px";
     panel.style.top = Math.max(10, Math.min(top, innerHeight - height - 10)) + "px";
   }
   function draw() {
@@ -123,7 +129,7 @@ function openHomelabPresets(host, button) {
     title.setAttribute("aria-label", "Edit " + s.label + " preset");
     title.title = "Edit preset · " + description;
     slider.setAttribute("aria-valuetext", s.label + " · " + description);
-    el(".rail").style.setProperty("--progress", "calc(" + n * 100 / 3 + "% + " + (13 - n * 26 / 3) + "px)");
+    el(".rail").style.setProperty("--homelab-progress", "calc(" + n * 100 / 3 + "% + " + (13 - n * 26 / 3) + "px)");
     panel.querySelectorAll(".ticks i").forEach((tick, i) => {
       tick.classList.toggle("past", i < n);
       tick.classList.toggle("locked", !!reason(stops[i]));
@@ -136,8 +142,8 @@ function openHomelabPresets(host, button) {
     status.textContent = reason(s);
     if (!status.textContent) {
       try { sessionStorage.setItem(key + ".last", slider.value); } catch { /* Optional hint. */ }
-      panel.hidePopover();
       props().onInstanceModelChange(s.id, s.model);
+      slider.focus({ preventScroll: true });
     } else position();
   }
   function fillModels() {
@@ -183,15 +189,16 @@ function openHomelabPresets(host, button) {
   panel.ontoggle = () => {
     if (!panel.matches(":popover-open")) {
       observer.disconnect();
-      window.removeEventListener("resize", position);
+      window.removeEventListener("resize", reposition);
       panel.remove();
     }
   };
   panel.showPopover();
   observer.observe(button);
   observer.observe(panel);
-  window.addEventListener("resize", position);
+  window.addEventListener("resize", reposition);
   draw();
+  panel.classList.add("ready");
   if (matched < 0 && !status.textContent) status.textContent = "Current model is outside these presets.";
   slider.focus({ preventScroll: true });
   return true;
