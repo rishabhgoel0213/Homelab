@@ -14,7 +14,8 @@ Click the composer model to open four theme-colored stops. Release the slider
 to apply a selection, or use arrow keys and Enter. Click the label to edit the
 stop. Move the slider while editing to inspect another stop. Save stores the
 four assignments in this browser for this environment and selects the edited
-model when allowed. These names are shortcuts, independent of reasoning effort.
+model when allowed. Choose Effort to pin a supported reasoning level per stop, or leave Use T3
+setting selected to retain the native behavior. Existing presets keep that default.
 Shift-click the trigger or use the label menu’s All models for the stock picker.
 Multi-model selections and keyboard shortcuts keep the upstream picker.
 

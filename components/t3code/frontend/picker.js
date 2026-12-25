@@ -1,3 +1,9 @@
+function homelabEffortOptions(effort, current, fallback) {
+  if (!effort) return fallback;
+  const options = current ?? fallback ?? [];
+  return [...options.filter(o => o.id !== effort.id), effort];
+}
+
 // Only the composer calls this wrapper. Leave settings, shortcuts and multi-select native.
 function homelabPicker(jsx, Picker, props) {
   const native = jsx(Picker, props);
@@ -33,11 +39,23 @@ function openHomelabPresets(host, button) {
   const catalog = entries().filter(e => models(e.instanceId).length);
   if (!catalog.length) return false;
 
+  function descriptor(id, slug) {
+    const entry = entries().find(e => e.instanceId === id);
+    const model = entry?.snapshot?.models?.find(m => m.slug === slug);
+    return model?.capabilities?.optionDescriptors?.find(d =>
+      d.type === "select" && /^(reasoningEffort|effort|thinkingLevel|thinkingEffort)$/i.test(d.id));
+  }
+  function effortChoice(stop) {
+    return descriptor(stop.id, stop.model)?.options.find(o => o.id === stop.effort);
+  }
+
   function reason(stop) {
     const p = props();
     const entry = entries().find(e => e.instanceId === stop.id);
     if (!entry || !models(stop.id).some(m => m.slug === stop.model))
       return "Unavailable. Edit this preset to choose another model.";
+    if (stop.effort && !effortChoice(stop))
+      return "Effort unavailable. Edit this preset to choose a supported level.";
     if (p.disabled || p.selectedModels) return "Model selection is currently locked.";
     if (p.lockedProvider && (p.lockedProvider !== entry.driverKind ||
         (p.lockedContinuationGroupKey && p.lockedContinuationGroupKey !== entry.continuationGroupKey)))
@@ -86,6 +104,7 @@ function openHomelabPresets(host, button) {
       <label>Label<input type="text" maxlength="24"></label>
       <label>Harness<select class="provider"></select></label>
       <label>Model<select class="model"></select></label>
+      <label>Effort<select class="effort"></select></label>
       <div class="actions">
         <button type="button" class="all">All models</button>
         <button type="button" class="cancel">Cancel</button>
@@ -100,10 +119,23 @@ function openHomelabPresets(host, button) {
   const name = el("input[type=text]");
   const provider = el(".provider");
   const model = el(".model");
+  const effort = el(".effort");
   const current = () => stops[slider.valueAsNumber];
   let last;
   try { last = Number(sessionStorage.getItem(key + ".last")); } catch { /* Optional hint. */ }
-  const matched = stops[last] && active(stops[last]) ? last : stops.findIndex(active);
+  const traits = initial.effortColumn?.props?.traits;
+  const matches = s => {
+    if (!active(s)) return false;
+    if (!s.effort) return true;
+    const d = descriptor(s.id, s.model);
+    if (!d) return false;
+    const value = traits?.modelOptions?.find(o => o.id === d.id)?.value ??
+      traits?.reportedModelSelection?.options?.find(o => o.id === d.id)?.value ??
+      d.currentValue ?? d.options.find(o => o.isDefault)?.id;
+    return s.effort === value;
+  };
+  const exact = stops.findIndex(s => s.effort && matches(s));
+  const matched = stops[last] && matches(stops[last]) ? last : exact >= 0 ? exact : stops.findIndex(matches);
   slider.value = Math.max(0, matched);
 
   // Keep the rail still when the selected model changes the trigger width.
@@ -124,7 +156,8 @@ function openHomelabPresets(host, button) {
     const s = current();
     const n = slider.valueAsNumber;
     const entry = entries().find(e => e.instanceId === s.id);
-    const description = (entry?.displayName ?? s.id) + " · " + s.model;
+    const description = (entry?.displayName ?? s.id) + " · " + s.model +
+      (s.effort ? " · " + (effortChoice(s)?.label ?? s.effort) : "");
     title.textContent = s.label;
     title.setAttribute("aria-label", "Edit " + s.label + " preset");
     title.title = "Edit preset · " + description;
@@ -142,12 +175,22 @@ function openHomelabPresets(host, button) {
     status.textContent = reason(s);
     if (!status.textContent) {
       try { sessionStorage.setItem(key + ".last", slider.value); } catch { /* Optional hint. */ }
-      props().onInstanceModelChange(s.id, s.model);
+      const homelabEffort = s.effort
+        ? { id: descriptor(s.id, s.model).id, value: s.effort }
+        : undefined;
+      props().onInstanceModelChange(s.id, s.model, { homelabEffort, focusComposer: false });
       slider.focus({ preventScroll: true });
     } else position();
   }
   function fillModels() {
     model.replaceChildren(...models(provider.value).map(m => new Option(m.name || m.slug, m.slug)));
+  }
+  function fillEfforts(value) {
+    const levels = descriptor(provider.value, model.value)?.options ?? [];
+    effort.replaceChildren(new Option("Use T3 setting", ""),
+      ...levels.map(o => new Option(o.label || o.id, o.id)));
+    effort.disabled = !levels.length;
+    if (levels.some(o => o.id === value)) effort.value = value;
   }
   function edit(open) {
     editor.hidden = !open;
@@ -159,16 +202,18 @@ function openHomelabPresets(host, button) {
       if (catalog.some(e => e.instanceId === s.id)) provider.value = s.id;
       fillModels();
       if (models(provider.value).some(m => m.slug === s.model)) model.value = s.model;
+      fillEfforts(s.effort);
     }
     position();
   }
   title.onclick = () => edit(editor.hidden);
-  provider.onchange = fillModels;
+  provider.onchange = () => { fillModels(); fillEfforts(); };
+  model.onchange = () => fillEfforts();
   el(".cancel").onclick = () => edit(false);
   el(".all").onclick = () => { panel.hidePopover(); button.click(); };
   el(".save").onclick = () => {
     if (!model.value) return;
-    stops[slider.valueAsNumber] = { label: name.value.trim() || current().label, id: provider.value, model: model.value };
+    stops[slider.valueAsNumber] = { label: name.value.trim() || current().label, id: provider.value, model: model.value, effort: effort.value || undefined };
     try { localStorage.setItem(key, JSON.stringify(stops)); }
     catch { status.textContent = "Browser storage is blocked. Preset could not be saved."; return; }
     edit(false);
