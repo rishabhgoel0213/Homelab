@@ -1,12 +1,30 @@
 # T3 Code nightly
 
-The server runs the official, unmodified upstream nightly at:
+The server runs the official upstream nightly with a local web composer customization at:
 
 https://t3code.internal.therealrishabh.com
 
 The Nix package downloads the versioned Linux x64 release from
 [pingdotgg/t3code](https://github.com/pingdotgg/t3code/releases) and verifies its
 pinned SHA256. It does not build or execute the private fork.
+
+## Web model presets
+
+Click the composer model to open four theme-colored stops. Release the slider
+to apply a selection, or use arrow keys and Enter. Click the label to edit the
+stop. Move the slider while editing to inspect another stop. Save stores the
+four assignments in this browser for this environment and selects the edited
+model when allowed. These names are shortcuts, independent of reasoning effort.
+Shift-click the trigger or use the label menu’s All models for the stock picker.
+Multi-model selections and keyboard shortcuts keep the upstream picker.
+
+The Linux build runs `frontend/patch.py` against the pinned client. An import
+map points the composer chunk at a content-addressed copy with a small JSX
+wrapper. No fork, extra web service or backend API is required. If the unique
+call site changes, the build fails before deployment. Review the new ChatView
+chunk and the matching upstream ProviderModelPicker props before updating the
+matcher. Test both a new draft and a provider-locked thread after upgrades.
+The desktop and native Android packages remain upstream builds.
 
 ## Updates
 

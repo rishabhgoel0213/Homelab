@@ -4,6 +4,8 @@
   lib,
   makeWrapper,
   musl,
+  python3,
+  nodejs,
   stdenv,
   vulkan-loader,
   target ? "linux-x64",
@@ -58,6 +60,9 @@ stdenv.mkDerivation {
         ''
       else
         ''
+          client="$out/libexec/t3code/client"
+          ${python3}/bin/python3 ${./frontend}/patch.py "$client"
+          ${nodejs}/bin/node --input-type=module --check < "$client"/assets/HomelabChat-*.js
           autoPatchelf "$out/libexec/t3code"
           makeWrapper "$out/libexec/t3code/t3" "$out/bin/t3" --set T3CODE_CLOUDFLARED_PATH "${relayClient}"
           ln -s t3 "$out/bin/t3code"
