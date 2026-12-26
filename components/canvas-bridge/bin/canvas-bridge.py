@@ -456,7 +456,7 @@ def extract_file_text(path: Path, content_type: str) -> str:
             stderr=subprocess.DEVNULL,
             timeout=90,
         )
-        return result.stdout.decode("utf-8", errors="replace").strip() if result.returncode == 0 else ""
+        return result.stdout.decode("utf-8", errors="replace").strip(" \r\n\t") if result.returncode == 0 else ""
     if suffix in {".docx", ".pptx", ".xlsx"}:
         with contextlib.suppress(zipfile.BadZipFile, OSError):
             return extract_openxml(path)
@@ -743,6 +743,8 @@ class CanvasClient:
             links = parse_link_header(response.headers.get("Link", ""))
             next_url = links.get("next")
             pages += 1
+        if next_url:
+            raise RuntimeError("Canvas pagination exceeded 100 pages; results incomplete")
         return results
 
     def disconnect(self) -> None:
@@ -857,7 +859,7 @@ class SyncEngine:
             (started,),
         )
         self.db.commit()
-        summary = {"courses": 0, "modules": 0, "items": 0, "documents": 0, "files_downloaded": 0, "files_skipped": 0}
+        summary = {"courses": 0, **self._empty_counts()}
         try:
             if course_ids:
                 courses = []
@@ -951,8 +953,16 @@ class SyncEngine:
             self.db.commit()
             raise
 
+    @staticmethod
+    def _empty_counts():
+        return {
+            "modules": 0, "items": 0, "documents": 0,
+            "files_downloaded": 0, "files_skipped": 0, "files_unlisted": 0,
+            "files_over_limit": 0, "files_unavailable": 0,
+        }
+
     def _sync_course(self, course_id: str, course: dict[str, Any]) -> dict[str, int]:
-        counts = {"modules": 0, "items": 0, "documents": 0, "files_downloaded": 0, "files_skipped": 0}
+        counts = self._empty_counts()
         timestamp = now_iso()
         modules = self.canvas.paginated(f"/api/v1/courses/{course_id}/modules?include[]=items&per_page=100")
         module_ids: list[str] = []
@@ -1136,19 +1146,36 @@ class SyncEngine:
         self._delete_missing_documents(course_id, "page", sorted(page_urls))
         self.db.commit()
 
-        for file_id in sorted(file_ids)[:MAX_FILES_PER_COURSE]:
-            try:
-                file_data, _ = self.canvas.api_json(f"/api/v1/files/{file_id}")
-            except RuntimeError as error:
-                if unavailable_canvas_file(error):
-                    counts["files_skipped"] += 1
-                    continue
+        # Modules can link files even when the course Files tab is disabled.
+        try:
+            listing = self.canvas.paginated(f"/api/v1/courses/{course_id}/files?per_page=100")
+        except RuntimeError as error:
+            if not unavailable_canvas_file(error):
                 raise
-            downloaded = self._sync_file(course_id, file_data)
+            listing = []
+            counts["files_unlisted"] = 1
+        listed = {str(item["id"]): item for item in listing}
+        ordered = sorted(file_ids) + sorted(listed.keys() - file_ids)
+        counts["files_over_limit"] = max(0, len(ordered) - MAX_FILES_PER_COURSE)
+        for file_id in ordered[:MAX_FILES_PER_COURSE]:
+            try:
+                file_data = listed.get(file_id)
+                if not file_data:
+                    file_data, _ = self.canvas.api_json(f"/api/v1/files/{file_id}")
+                if file_data.get("locked_for_user") or file_data.get("hidden_for_user"):
+                    counts["files_unavailable"] += 1
+                    continue
+                downloaded = self._sync_file(course_id, file_data)
+            except RuntimeError as error:
+                if not unavailable_canvas_file(error):
+                    raise
+                counts["files_unavailable"] += 1
+                continue
             self.db.commit()
             counts["files_downloaded" if downloaded else "files_skipped"] += 1
             counts["documents"] += 1
-        self._delete_missing_documents(course_id, "file", sorted(file_ids))
+        if not counts["files_unlisted"]:
+            self._delete_missing_documents(course_id, "file", ordered)
         return counts
 
     def _delete_missing_documents(self, course_id: str, kind: str, ids: Iterable[str]) -> None:
@@ -1179,7 +1206,15 @@ class SyncEngine:
             course_dir = FILES_DIR / safe_filename(course_id)
             course_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             local_path = course_dir / f"{safe_filename(file_id)}-{safe_filename(display_name)}"
-            needs_download = not local_path.exists() or (size and local_path.stat().st_size != size)
+            previous = self.db.execute(
+                "SELECT updated_at FROM documents WHERE course_id = ? AND kind = 'file' AND object_id = ?",
+                (course_id, file_id),
+            ).fetchone()
+            modified = file_data.get("updated_at") or file_data.get("modified_at")
+            needs_download = (
+                not local_path.exists() or (size and local_path.stat().st_size != size)
+                or (modified and (not previous or previous["updated_at"] != modified))
+            )
             if needs_download:
                 result = SafeHTTPClient().request(str(file_data["url"]), headers={"Accept": "*/*"}, timeout=120)
                 if len(result.body) > MAX_FILE_BYTES:
@@ -1323,7 +1358,8 @@ def list_documents(
     db: sqlite3.Connection,
     course_id: str | None = None,
     kind: str | None = None,
-    limit: int = 100,
+    limit: int | None = 100,
+    grades: bool = False,
 ) -> list[dict[str, Any]]:
     clauses = []
     values: list[Any] = []
@@ -1335,7 +1371,7 @@ def list_documents(
         clauses.append("d.kind = ?")
         values.append(kind)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    values.append(max(1, min(int(limit), 500)))
+    values.append(-1 if limit is None else max(1, limit) + 1)
     rows = db.execute(
         f"""
         SELECT d.kind, d.course_id, c.name AS course_name, d.object_id, d.title,
@@ -1353,10 +1389,17 @@ def list_documents(
     for row in rows:
         document = dict(row)
         metadata = json.loads(document.pop("metadata_json"))
+        if grades:
+            submission = metadata.get("submission") or {}
+            document.pop("excerpt")
+            document.update(points_possible=metadata.get("points_possible"),
+                            assignment_group_id=metadata.get("assignment_group_id"),
+                            **{key: submission.get(key) for key in
+                               ("score", "grade", "workflow_state", "missing", "excused", "late", "submitted_at")})
         if document["kind"] == "page":
             document["front_page"] = bool(metadata.get("front_page"))
         documents.append(document)
-    return documents
+    return limited(documents, limit)
 
 
 def get_document(db: sqlite3.Connection, course_id: str, kind: str, object_id: str) -> dict[str, Any]:
@@ -1376,39 +1419,48 @@ def get_document(db: sqlite3.Connection, course_id: str, kind: str, object_id: s
     return result
 
 
-def search_materials(db: sqlite3.Connection, query: str, course_id: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
-    query = query.strip()
-    if not query:
-        raise RuntimeError("query must not be empty")
+def limited(rows, limit):
+    if limit is not None and len(rows) > limit:
+        print(f"More results available; showing {limit}. Use --all or raise --limit.", file=sys.stderr)
+        return rows[:limit]
+    return rows
+
+
+def search_materials(db, query, course_id=None, limit=25, alternatives=None):
+    if alternatives:
+        terms = [term.strip() for term in alternatives]
+    else:
+        terms = re.findall(r"[\w.+#-]+", query) or [query.strip()]
+    if not all(terms):
+        raise RuntimeError("Search terms must not be empty")
     if course_id:
         require_course(db, course_id)
-    terms = [term.lower() for term in re.findall(r"[\w.+#-]{2,}", query)[:8]]
-    if not terms:
-        terms = [query.lower()]
-    clauses = []
-    params: list[Any] = []
-    for term in terms:
-        clauses.append("(lower(d.title) LIKE ? OR lower(COALESCE(d.body, '')) LIKE ?)")
-        wildcard = f"%{term}%"
-        params.extend([wildcard, wildcard])
-    where = " AND ".join(clauses)
-    if course_id:
-        where = f"d.course_id = ? AND ({where})"
-        params.insert(0, str(course_id))
-    params.append(max(1, min(int(limit), 100)))
-    rows = db.execute(
-        f"""
+    rows = db.execute("""
         SELECT d.kind, d.course_id, c.name AS course_name, d.object_id, d.title,
-               d.html_url, d.due_at, d.local_path,
-               substr(COALESCE(d.body, ''), 1, 2000) AS excerpt
+               d.html_url, d.due_at, d.local_path, d.body
         FROM documents d JOIN courses c ON c.id = d.course_id
-        WHERE {where}
-        ORDER BY d.updated_at DESC, d.title
-        LIMIT ?
-        """,
-        params,
-    ).fetchall()
-    return [dict(row) for row in rows]
+        WHERE (? IS NULL OR d.course_id = ?)
+        ORDER BY d.updated_at DESC, d.title, d.object_id
+        """, (course_id, course_id))
+    results = []
+    patterns = [re.compile(re.escape(term), re.I) for term in terms]
+    for row in rows:
+        body = row["body"] or ""
+        hits = [pattern.search(body) for pattern in patterns]
+        matches = [hit or pattern.search(row["title"]) for hit, pattern in zip(hits, patterns)]
+        if not (any(matches) if alternatives else all(matches)):
+            continue
+        item = dict(row)
+        item.pop("body")
+        pos = min((hit.start() for hit in hits if hit), default=0)
+        if (row["local_path"] or "").lower().endswith(".pdf") and any(hits):
+            item["page"] = body.count("\f", 0, pos) + 1
+        item["matched"] = [t for t, hit in zip(terms, matches) if hit]
+        item["excerpt"] = body[max(0, pos - 200):pos + 400]
+        results.append(item)
+        if limit is not None and len(results) > limit:
+            break
+    return limited(results, limit)
 
 
 def upcoming(db: sqlite3.Connection, days: int = 21, course_id: str | None = None) -> list[dict[str, Any]]:
@@ -1912,12 +1964,22 @@ def build_parser() -> argparse.ArgumentParser:
     doc_parser = subparsers.add_parser("doc", help="get full normalized text and metadata for one document")
     doc_parser.add_argument("course_id", help="Canvas course ID")
     doc_parser.add_argument("kind", choices=["assignment", "announcement", "page", "syllabus", "file"])
-    doc_parser.add_argument("object_id", help="Canvas document/object ID")
+    doc_parser.add_argument("object_id", nargs="+", help="Canvas document/object ID")
 
     search_parser = subparsers.add_parser("search", help="search synchronized course materials")
-    search_parser.add_argument("query", help="search terms")
+    search_parser.add_argument("query", nargs="?", help="require all words")
+    search_parser.add_argument("--any", nargs="+", metavar="PHRASE", help="match any literal phrase")
     search_parser.add_argument("--course-id", help="limit search to one Canvas course ID")
     search_parser.add_argument("--limit", type=int, default=25)
+
+    grades_parser = subparsers.add_parser("grades", help="list assignment scores and submission states")
+    grades_parser.add_argument("course_id", help="course code or ID")
+    grades_parser.add_argument("--limit", type=int, default=100)
+    for command in (docs_parser, grades_parser, search_parser):
+        command.add_argument("--all", action="store_true", help="return all matching rows")
+    for command in (docs_parser, grades_parser, search_parser, doc_parser):
+        command.add_argument("--fields", help="comma-separated result fields (compact JSON)")
+        command.add_argument("--jsonl", action="store_true", help="one JSON object per line")
 
     upcoming_parser = subparsers.add_parser("upcoming", help="list assignments due within a future window")
     upcoming_parser.add_argument("--days", type=int, default=21)
@@ -1941,14 +2003,43 @@ def main(argv: list[str] | None = None) -> int:
         with db_session() as db:
             if args.command == "courses":
                 return print_json(list_courses(db, include_inactive=args.all))
+            if args.course_id and not args.course_id.isdigit():
+                courses = db.execute("SELECT id FROM courses WHERE course_code = ? COLLATE NOCASE",
+                                     (args.course_id,)).fetchall()
+                if len(courses) != 1:
+                    raise RuntimeError("Unknown or ambiguous course code; use a numeric ID from courses --all")
+                args.course_id = courses[0][0]
             if args.command == "outline":
                 return print_json(course_outline(db, args.course_id))
-            if args.command == "docs":
-                return print_json(list_documents(db, args.course_id, args.kind, args.limit))
-            if args.command == "doc":
-                return print_json(get_document(db, args.course_id, args.kind, args.object_id))
-            if args.command == "search":
-                return print_json(search_materials(db, args.query, args.course_id, args.limit))
+            if args.command in ("docs", "grades", "search"):
+                if args.limit < 1:
+                    raise RuntimeError("--limit must be positive")
+                limit = None if args.all else args.limit
+            if args.command in ("docs", "grades"):
+                grades = args.command == "grades"
+                rows = list_documents(db, args.course_id, "assignment" if grades else args.kind, limit, grades)
+            elif args.command == "doc":
+                rows = [get_document(db, args.course_id, args.kind, oid) for oid in args.object_id]
+            elif args.command == "search":
+                if bool(args.query) == bool(args.any):
+                    raise RuntimeError("Specify a query or --any PHRASE ...")
+                rows = search_materials(db, args.query, args.course_id, limit, args.any)
+            if args.command in ("docs", "grades", "doc", "search"):
+                if args.fields:
+                    fields = [key.strip() for key in args.fields.split(",")]
+                    unknown = set(fields) - {key for row in rows for key in row} - {"page", "front_page"}
+                    if rows and unknown:
+                        raise RuntimeError("Unknown fields: " + ", ".join(sorted(unknown)))
+                    rows = [{key: row.get(key) for key in fields} for row in rows]
+                if args.jsonl:
+                    for row in rows:
+                        print(compact_json(row))
+                    return 0
+                result = rows[0] if args.command == "doc" and len(rows) == 1 else rows
+                if args.fields:
+                    print(compact_json(result))
+                    return 0
+                return print_json(result)
             if args.command == "upcoming":
                 return print_json(upcoming(db, args.days, args.course_id))
     except RuntimeError as error:

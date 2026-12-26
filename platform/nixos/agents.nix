@@ -14,6 +14,13 @@ in
 {
   environment.systemPackages = [
     withNix
+    (pkgs.writeShellApplication {
+      name = "doc";
+      runtimeInputs = [ pkgs.python3 pkgs.poppler-utils ];
+      text = ''
+        exec python3 ${../../components/doc/doc.py} "$@"
+      '';
+    })
   ];
 
   environment.etc = {

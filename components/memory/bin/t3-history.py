@@ -175,7 +175,7 @@ def list_threads(
     active_only: bool = False,
     include_subagents: bool = False,
     since: str | None = None,
-    limit: int = 20,
+    limit: int | None = 20,
     offset: int = 0,
 ) -> list[dict]:
     since_iso = parse_since(since)
@@ -212,8 +212,9 @@ def list_threads(
         ORDER BY t.updated_at DESC
         LIMIT ? OFFSET ?
     """
-    params.extend([max(1, min(limit, 200)), max(0, offset)])
+    params.extend([-1 if limit is None else limit + 1, max(0, offset)])
     rows = conn.execute(sql, params).fetchall()
+    rows = limited(rows, limit)
     return [
         {
             "thread_id": row["thread_id"],
@@ -231,6 +232,13 @@ def list_threads(
     ]
 
 
+def limited(rows, limit):
+    if limit is not None and len(rows) > limit:
+        print(f"More results available; showing {limit}. Use --all or raise --limit.", file=sys.stderr)
+        return rows[:limit]
+    return rows
+
+
 def has_fts_table(conn: sqlite3.Connection) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestration_v2_message_search'"
@@ -246,13 +254,16 @@ def search_threads(
     active_only: bool = False,
     include_subagents: bool = False,
     since: str | None = None,
-    limit: int = 10,
+    limit: int | None = 10,
+    alternatives: list[str] | None = None,
+    role: str | None = None,
 ) -> list[dict]:
-    terms = extract_terms(query)
-    if not terms:
+    terms = [t.strip() for t in alternatives] if alternatives else extract_terms(query)
+    joiner = " OR " if alternatives else " AND "
+    if not terms or not all(terms):
         raise ValueError("Search query cannot be empty")
     since_iso = parse_since(since)
-    limit = max(1, min(limit, 100))
+
 
     common_where = ["t.deleted_at IS NULL"]
     common_params: list = []
@@ -291,7 +302,7 @@ def search_threads(
             results[tid] = entry
         entry["score"] += score
         entry["match_count"] += 1
-        if snippet and len(entry["matches"]) < 3:
+        if snippet and (limit is None or len(entry["matches"]) < 3):
             entry["matches"].append(
                 {
                     "where": match_in,
@@ -301,13 +312,12 @@ def search_threads(
             )
 
     # 1. Match thread titles and project names directly.
-    title_clauses = " AND ".join(
-        "(lower(t.title) LIKE lower(?) OR lower(COALESCE(p.title, '')) LIKE lower(?))" for _ in terms
+    title_clauses = joiner.join(
+        "(instr(lower(t.title),lower(?)) OR instr(lower(COALESCE(p.title, '')),lower(?)))" for _ in terms
     )
     title_params: list = []
     for term in terms:
-        pat = f"%{term}%"
-        title_params.extend([pat, pat])
+        title_params.extend([term, term])
     title_rows = conn.execute(
         f"""
         SELECT
@@ -317,70 +327,36 @@ def search_threads(
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         WHERE {thread_filter} AND ({title_clauses})
         ORDER BY t.updated_at DESC
-        LIMIT ?
         """,
-        common_params + title_params + [limit * 3],
+        common_params + title_params,
     ).fetchall()
-    for row in title_rows:
+    for row in ([] if role else title_rows):
         record_hit(row, f"Title: {row['title']}", 3.0, "title", row["updated_at"])
 
-    # 2. Match message text via FTS5 trigram index when possible, with LIKE filter for short terms.
-    trigram_terms = [t for t in terms if len(t) >= 3]
-    short_terms = [t for t in terms if len(t) < 3]
-
-    if trigram_terms and has_fts_table(conn):
-        fts_expr = " ".join('"' + t.replace('"', '""') + '"' for t in trigram_terms)
-        extra_like = ""
-        extra_params: list = []
-        if short_terms:
-            extra_like = " AND " + " AND ".join(
-                "lower(COALESCE(json_extract(m.payload_json, '$.text'), '')) LIKE lower(?)" for _ in short_terms
-            )
-            extra_params = [f"%{t}%" for t in short_terms]
-        msg_rows = conn.execute(
-            f"""
-            SELECT
-              t.thread_id, t.project_id, COALESCE(p.title, '') AS project_title,
-              t.title, t.default_provider, t.created_at, t.updated_at, t.archived_at,
-              m.role, m.created_at AS msg_created_at,
-              json_extract(m.payload_json, '$.text') AS msg_text
-            FROM orchestration_v2_message_search s
-            JOIN orchestration_v2_projection_messages m ON m.rowid = s.rowid
-            JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
-            LEFT JOIN projection_projects p ON p.project_id = t.project_id
-            WHERE orchestration_v2_message_search MATCH ?
-              AND {thread_filter}
-              {extra_like}
-            ORDER BY m.created_at DESC
-            LIMIT ?
-            """,
-            [fts_expr] + common_params + extra_params + [limit * 12],
-        ).fetchall()
+    # Apply limits after grouping, so one busy thread cannot crowd out others.
+    if min(map(len, terms)) >= 3 and has_fts_table(conn):
+        source = "orchestration_v2_message_search s JOIN orchestration_v2_projection_messages m ON m.rowid = s.rowid"
+        predicate = "orchestration_v2_message_search MATCH ?"
+        params = [joiner.join('"' + t.replace('"', '""') + '"' for t in terms)]
     else:
-        like_clause = " AND ".join(
-            "lower(COALESCE(json_extract(m.payload_json, '$.text'), '')) LIKE lower(?)" for _ in terms
-        )
-        like_params = [f"%{t}%" for t in terms]
-        msg_rows = conn.execute(
-            f"""
-            SELECT
-              t.thread_id, t.project_id, COALESCE(p.title, '') AS project_title,
-              t.title, t.default_provider, t.created_at, t.updated_at, t.archived_at,
-              m.role, m.created_at AS msg_created_at,
-              json_extract(m.payload_json, '$.text') AS msg_text
-            FROM orchestration_v2_projection_messages m
-            JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
-            LEFT JOIN projection_projects p ON p.project_id = t.project_id
-            WHERE m.streaming = 0
-              AND (m.role = 'assistant' OR (m.role = 'user' AND COALESCE(json_extract(m.payload_json, '$.createdBy'), 'user') = 'user'))
-              AND {thread_filter}
-              AND ({like_clause})
-            ORDER BY m.created_at DESC
-            LIMIT ?
-            """,
-            common_params + like_params + [limit * 12],
-        ).fetchall()
-
+        source = "orchestration_v2_projection_messages m"
+        predicate = joiner.join("instr(lower(json_extract(m.payload_json, '$.text')), lower(?))" for _ in terms)
+        params = terms
+    msg_rows = conn.execute(
+        f"""
+        SELECT t.thread_id, t.project_id, COALESCE(p.title, '') AS project_title,
+               t.title, t.default_provider, t.created_at, t.updated_at, t.archived_at,
+               m.role, m.created_at AS msg_created_at, json_extract(m.payload_json, '$.text') AS msg_text
+        FROM {source}
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        WHERE ({predicate}) AND {thread_filter}
+          AND m.streaming = 0 AND (? IS NULL OR m.role = ?)
+          AND (m.role = 'assistant' OR (m.role = 'user' AND COALESCE(json_extract(m.payload_json, '$.createdBy'), 'user') = 'user'))
+        ORDER BY m.created_at DESC
+        """,
+        params + common_params + [role, role],
+    )
     for row in msg_rows:
         text = clean_message_text(row["msg_text"])
         if not text:
@@ -399,7 +375,9 @@ def search_threads(
         key=lambda item: (min(item["score"], 5.0), item["updated_at"]),
         reverse=True,
     )
-    return ranked[:limit]
+    for item in ranked:
+        item["matches_truncated"] = len(item["matches"]) < item["match_count"]
+    return limited(ranked, limit)
 
 
 def resolve_thread_id(conn: sqlite3.Connection, ref: str) -> str:
@@ -429,7 +407,8 @@ def read_thread(
     ref: str,
     *,
     offset: int = 0,
-    limit: int = 40,
+    limit: int | None = 40,
+    last: int | None = None,
     max_chars: int = 3000,
     role: str | None = None,
 ) -> dict:
@@ -492,8 +471,8 @@ def read_thread(
         )
 
     total = len(messages)
-    start = max(0, offset)
-    end = start + max(1, limit)
+    start = max(0, total - last) if last else max(0, offset)
+    end = total if last or limit is None else start + max(1, limit)
     page = messages[start:end]
     return {
         "thread_id": trow["thread_id"],
@@ -610,6 +589,8 @@ def print_search(items: list[dict]) -> None:
         )
         for match in item["matches"]:
             print(f"  ({match['where']} @ {format_local(match['created_at'])}) {match['snippet']}")
+        if item["matches_truncated"]:
+            print("  Additional matching snippets omitted. Use --all.")
 
 
 def print_read(data: dict) -> None:
@@ -653,7 +634,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--json", action="store_true")
 
     p_search = sub.add_parser("search", help="Search past T3 threads by title, project, and message text")
-    p_search.add_argument("query", nargs="+", help="Search terms")
+    p_search.add_argument("query", nargs="*", help="Require all terms")
+    p_search.add_argument("--any", nargs="+", metavar="PHRASE", help="Match any literal phrase")
+    p_search.add_argument("--role", choices=("user", "assistant"), help="Search messages only")
     p_search.add_argument("--project", help="Filter by project ID, title, or path substring")
     p_search.add_argument("--active-only", action="store_true", help="Exclude archived threads")
     p_search.add_argument("--include-subagents", action="store_true")
@@ -662,12 +645,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--json", action="store_true")
 
     p_read = sub.add_parser("read", help="Read messages from a T3 thread by ID or unique prefix")
-    p_read.add_argument("thread", help="Thread ID, prefix, or T3 URL")
+    p_read.add_argument("thread", nargs="+", help="Thread ID, prefix, or T3 URL")
     p_read.add_argument("--offset", type=int, default=0)
     p_read.add_argument("--limit", type=int, default=40)
     p_read.add_argument("--max-chars", type=int, default=3000, help="Max chars per message (0 = unlimited)")
     p_read.add_argument("--role", choices=("user", "assistant"))
     p_read.add_argument("--json", action="store_true")
+
+    p_read.add_argument("--last", type=int, help="Last N messages per thread")
+    for command in (p_list, p_search, p_read):
+        command.add_argument("--fields", help="Comma-separated result fields (message fields for read)")
+        command.add_argument("--jsonl", action="store_true", help="Compact JSON per thread")
+        command.add_argument("--all", action="store_true", help="Remove row limit")
 
     p_recent = sub.add_parser("recent-transcripts", help="Export compact transcripts updated since a timestamp")
     p_recent.add_argument("--since", help="ISO timestamp or relative duration (e.g. 24h)")
@@ -676,6 +665,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_recent.add_argument("--json", action="store_true")
 
     return parser
+
+
+def emit(args, rows, printer):
+    reading = args.cmd == "read"
+    if args.fields:
+        fields = [key.strip() for key in args.fields.split(",")]
+        def project(row):
+            unknown = set(fields) - row.keys()
+            if unknown:
+                raise ValueError("Unknown fields: " + ", ".join(sorted(unknown)))
+            return {key: row[key] for key in fields}
+        if reading:
+            for row in rows:
+                row["messages"] = [project(m) for m in row["messages"]]
+        else:
+            rows = [project(row) for row in rows]
+    if args.jsonl:
+        for row in rows:
+            print(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+    elif args.json or args.fields:
+        result = rows[0] if reading and len(rows) == 1 else rows
+        print(json.dumps(result, ensure_ascii=False, indent=None if args.fields else 2))
+    elif reading:
+        for row in rows:
+            printer(row)
+    else:
+        printer(rows)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -696,6 +712,11 @@ def main(argv: list[str] | None = None) -> int:
                 print_projects(items)
             return 0
 
+        if args.cmd in ("list", "search", "read"):
+            if args.limit < 1:
+                raise ValueError("--limit must be positive")
+            if args.all:
+                args.limit = None
         if args.cmd == "list":
             items = list_threads(
                 conn,
@@ -706,41 +727,34 @@ def main(argv: list[str] | None = None) -> int:
                 limit=args.limit,
                 offset=args.offset,
             )
-            if args.json:
-                print(json.dumps(items, ensure_ascii=False, indent=2))
-            else:
-                print_threads(items)
+            emit(args, items, print_threads)
             return 0
 
         if args.cmd == "search":
+            if bool(args.query) == bool(args.any):
+                raise ValueError("Specify search terms or --any PHRASE ...")
             items = search_threads(
                 conn,
                 " ".join(args.query),
+                alternatives=args.any, role=args.role,
                 project=args.project,
                 active_only=args.active_only,
                 include_subagents=args.include_subagents,
                 since=args.since,
                 limit=args.limit,
             )
-            if args.json:
-                print(json.dumps(items, ensure_ascii=False, indent=2))
-            else:
-                print_search(items)
+            emit(args, items, print_search)
             return 0
 
         if args.cmd == "read":
-            data = read_thread(
-                conn,
-                args.thread,
-                offset=args.offset,
-                limit=args.limit,
-                max_chars=args.max_chars,
-                role=args.role,
-            )
-            if args.json:
-                print(json.dumps(data, ensure_ascii=False, indent=2))
-            else:
-                print_read(data)
+            if args.last is not None and (args.last < 1 or args.offset or args.all):
+                raise ValueError("--last requires a positive count and conflicts with --offset and --all")
+            rows = [
+                read_thread(conn, ref, offset=args.offset, limit=args.limit, last=args.last,
+                            max_chars=args.max_chars, role=args.role)
+                for ref in args.thread
+            ]
+            emit(args, rows, print_read)
             return 0
 
         if args.cmd == "recent-transcripts":

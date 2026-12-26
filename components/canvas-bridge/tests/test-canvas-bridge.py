@@ -113,6 +113,8 @@ class CanvasBridgeTests(unittest.TestCase):
             def paginated(path):
                 if "/modules?" in path or "/assignments?" in path or path.startswith("/api/v1/announcements?"):
                     return []
+                if "/files?" in path:
+                    raise RuntimeError("HTTP 403")
                 self.fail(f"Unexpected paginated request: {path}")
 
             def api_json(path):
@@ -152,6 +154,7 @@ class CanvasBridgeTests(unittest.TestCase):
             documents = self.bridge.list_documents(db, course_id="10", kind="page")
             home = self.bridge.get_document(db, "10", "page", "home")
 
+        self.assertEqual(1, counts["files_unlisted"])
         self.assertEqual(2, counts["documents"])
         self.assertEqual({"Course Home", "Setup Guide"}, {item["title"] for item in documents})
         self.assertTrue(next(item for item in documents if item["title"] == "Course Home")["front_page"])
@@ -176,6 +179,10 @@ class CanvasBridgeTests(unittest.TestCase):
 
             def paginated(path):
                 check_pairing(path)
+                if "/files?" in path:
+                    return [
+                        api_json("/api/v1/files/" + fid)[0] for fid in ("50", "52")
+                    ]
                 if path.startswith("/api/v1/courses?"):
                     return [course]
                 if "/modules?" in path:
@@ -218,10 +225,10 @@ class CanvasBridgeTests(unittest.TestCase):
                 for selection in (None, ["10"]):
                     with self.subTest(selection=selection):
                         summary = engine.run(selection)
-                        self.assertEqual(2, summary["files_downloaded"])
+                        self.assertEqual(3, summary["files_downloaded"])
                         self.assertFalse(db.in_transaction)
-            self.assertEqual(2, checkpoints.count("download"))
-            self.assertEqual(4, checkpoints.count("extract"))
+            self.assertEqual(3, checkpoints.count("download"))
+            self.assertEqual(6, checkpoints.count("extract"))
 
     def test_failed_sync_rolls_back_incomplete_batch_before_recording_error(self):
         with self.bridge.db_session() as db:
@@ -308,6 +315,17 @@ class CanvasBridgeTests(unittest.TestCase):
                 )
             db.commit()
             results = self.bridge.search_materials(db, "momentum", course_id="1")
+            engine = self.bridge.SyncEngine(db)
+            engine._upsert_document("file", "1", "3", "notes", "x"*3000 + "\fdeep match",
+                                    None, None, None, "notes.pdf", {})
+            hit, = self.bridge.search_materials(db, None, alternatives=["absent", "deep match"])
+            self.assertEqual(2, hit["page"])
+            self.assertIn("deep match", hit["excerpt"])
+            engine._upsert_document("assignment", "1", "4", "quiz", "", None, None, None, None,
+                                    {"submission": {"score": 0, "missing": False}, "points_possible": 20})
+            grade, = self.bridge.list_documents(db, "1", "assignment", grades=True)
+            self.assertEqual(0, grade["score"])
+            self.assertFalse(grade["missing"])
         self.assertEqual(1, len(results))
         self.assertEqual("Mechanics", results[0]["course_name"])
 

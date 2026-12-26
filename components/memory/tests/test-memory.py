@@ -143,6 +143,13 @@ class T3HistoryTests(unittest.TestCase):
             short_hits = self.mod.search_threads(conn, "C")
             self.assertTrue(any(h["thread_id"] == "bbbb2222-0000-0000-0000-000000000002" for h in short_hits))
 
+            for terms in (["split DNS", "argv"], ["C", "split DNS"]):
+                matches = self.mod.search_threads(conn, "", alternatives=terms, role="user", limit=None)
+                self.assertEqual(2, len(matches))
+                self.assertTrue(all(hit["match_count"] == 1 for hit in matches))
+            self.assertEqual([], self.mod.search_threads(conn, "CoreDNS", role="user"))
+            self.assertEqual("m4", self.mod.read_thread(conn, "bbbb", last=1)["messages"][0]["message_id"])
+
             # Project filter narrows results.
             filtered = self.mod.search_threads(conn, "split DNS", project="Fall 2026")
             self.assertEqual(filtered, [])

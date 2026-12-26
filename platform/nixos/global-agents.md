@@ -56,13 +56,16 @@ activation installs it into `/srv/state/codex/AGENTS.md`,
   `Personal`), or sites that reject `chrome-headless-shell`. Key subcommands:
   `ardia tabs --json`, `ardia windows`, `ardia call profiles.list` (not
   `ardia profiles`), and `ardia browse open|snapshot -i|fill|click|screenshot|close`.
+  Use `ardia browse snapshot find <query>` for focused results and
+  `ardia browse wait --text <text>` for condition-based waits.
 
 ## Server Context & Shared CLIs
 
 - Agent sessions should run in durable projects under `/home/rishabh/Projects`
   (use `/home/rishabh/Projects/Homelab` for infrastructure) or
   `/home/rishabh/Documents`. Use `projectctl create <name>` for a new durable
-  project.
+  project. Use `projectctl exec --clean-stdout <name> -- <command>` for
+  parseable output and `projectctl capabilities --json` for discovery.
 - Read `/etc/agents/AGENTS.md` before server, NixOS, Darwin, Cloudflare,
   Tailscale, backup, route, or service work. Edit and commit infrastructure in
   `/home/rishabh/Projects/Homelab`, then run `just deploy` (never edit
@@ -75,8 +78,20 @@ activation installs it into `/srv/state/codex/AGENTS.md`,
     `canvas-bridge docs --course-id <id> [--kind <kind>]`,
     `canvas-bridge doc <course_id> <kind> <object_id>`,
     `canvas-bridge search <query> [--course-id <id>]`,
-    `canvas-bridge sync [--course-id <id>]`.
-  - **Google Workspace (`gog`):** covers `gmail`, `calendar`, `drive`, `docs`,
+    `canvas-bridge sync [--course-id <id>]`. For local reads use a course code
+    or ID. Use `canvas-bridge grades PHYS313 --fields title,score,points_possible`,
+    `canvas-bridge search --course-id PHYS371 --any "exam 2" midterm` or
+    `canvas-bridge doc <course> file <id1> <id2>`. Check `canvas-bridge status`
+    for sync gaps before concluding a file is absent.
+  - **Local documents:** `doc search <file-or-directory> --any "exam 2" midterm`
+    searches PDF pages and Markdown/text recursively with cached PDF extraction.
+    Check stderr for unreadable files. No OCR.
+  - Prefer native bulk queries over scripting repeated lookups. Canvas docs,
+    grades and search, local document search and T3 list/search/read support
+    `--all`, `--fields a,b` and `--jsonl`. Check subcommand help for details.
+  - **Google Workspace (`gog`):** use `--json --select <fields>` for compact
+    output, Gmail search `--all` for every page, Drive `search --raw-query`
+    for native filters. The CLI covers `gmail`, `calendar`, `drive`, `docs`,
     `sheets`, `slides`, `contacts`, and `tasks` (does **not** cover Google
     Photos; pass `--json` for scripting). Check Drive proactively when searching
     personal documents. Never send email, trash/delete Drive files, or modify
@@ -93,7 +108,9 @@ activation installs it into `/srv/state/codex/AGENTS.md`,
     to-dos, one-off debugging details, or repo internals.
   - **Past T3 chats (`t3-history`):** read-only recall across all projects
     including archived threads (`t3-history search "<query>"`, `t3-history list`,
-    `t3-history read <id> --max-chars <n>`, `t3-history projects`). Prefer
+    `t3-history read <id> --max-chars <n>`, `t3-history projects`). Use
+    `t3-history search --role user --any lease "University View"` for variants,
+    `t3-history read <id1> <id2> --last 5` for several recent excerpts. Prefer
     `t3-history` or `t3_thread_read` over querying
     `/srv/state/t3code/userdata/statev2.sqlite` directly unless inspecting
     internal tool/run telemetry. Inside T3 Code, use `t3_thread_read` when you

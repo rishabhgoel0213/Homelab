@@ -530,6 +530,13 @@
               touch "$out"
             '';
 
+        doc-search =
+          pkgs.runCommand "doc-search-check" { nativeBuildInputs = [ pkgs.python3 pkgs.ruff ]; } ''
+            ruff check ${./components/doc}
+            python3 ${./components/doc}/test_doc.py
+            touch "$out"
+          '';
+
         canvas-bridge =
           pkgs.runCommand "canvas-bridge-check"
             {

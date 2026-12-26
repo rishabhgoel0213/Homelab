@@ -41,7 +41,7 @@ The service attempts a read-only sync every 15 minutes. A sync fetches:
 - assignments and due dates;
 - recent announcements;
 - module-linked pages;
-- home-page and module-linked files up to 50 MiB when their type is suitable for text
+- course Files listings plus linked files up to 50 MiB when their type is suitable for text
   extraction.
 
 On the managed server, the bridge marks its outbound sockets so Canvas traffic
@@ -110,3 +110,30 @@ or binary is included in the bridge.
 
 External LTI tools such as Gradescope, Panopto, or publisher platforms may
 require separate authorization and are not automatically mirrored.
+
+### Bulk reads and search
+
+Local course selectors accept exact, unambiguous course codes or IDs.
+Sync still uses numeric IDs. Try these commands.
+
+```bash
+canvas-bridge grades PHYS313 --all --fields title,score,points_possible,missing
+canvas-bridge search --course-id PHYS371 --any "exam 2" midterm
+canvas-bridge doc PHYS371 file ID1 ID2 --fields title,local_path
+canvas-bridge docs --kind file --all --jsonl
+```
+
+Search returns one excerpt per document, with a one-based PDF page for a
+body match. Terms in a normal query must all occur. Alternatives are literal
+phrases. Use `doc search PATH --any "exam 2" midterm` for every matching page.
+The document tool searches PDF, Markdown and text recursively, skipping hidden
+entries and symlinks. It keeps private content-hashed PDF text under the user
+cache directory in `homelab-doc-v1` until removed. Use `--no-cache` to bypass
+storage. Scanned pages require separate OCR. An unreadable or entirely textless
+PDF gives a nonzero exit with any partial results on stdout.
+
+The sync summary counts courses with inaccessible listings in `files_unlisted`,
+unavailable files in `files_unavailable`, and files beyond the default 300 per
+course in `files_over_limit`. Linked files take precedence. An unavailable
+listing preserves earlier entries, which may be stale. Metadata-only files
+cannot match body text. Null grades indicate unavailable data, distinct from zero.

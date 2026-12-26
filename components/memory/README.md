@@ -72,3 +72,13 @@ instruction files.
   `/srv/state/memory/profile.md` (mode `0700`, backed up by Backrest).
 - Tests: `nix build --no-link .#checks.x86_64-linux.memory` or
   `python3 components/memory/tests/test-memory.py`.
+
+Use `t3-history search --role user --any "course notes" syllabus` for alternative
+phrases. Positional terms require all terms. A role filter excludes title-only
+hits. By default search returns up to three snippets per thread and sets
+`matches_truncated` when more exist. Use `--all` for every thread and snippet.
+`t3-history read ID1 ID2 --last 5 --fields role,text` returns the last five
+messages per thread in chronological order. A single ID retains the original
+object shape. List, search and read accept `--jsonl` (one thread per line) and
+`--fields` (thread fields for list/search, message fields for read). Use
+`read --all --max-chars 0` for complete message text.
