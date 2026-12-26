@@ -9,7 +9,20 @@ function homelabPicker(jsx, Picker, props) {
   const native = jsx(Picker, props);
   return jsx("span", {
     className: "homelab-picker",
-    ref: node => { if (node) node.pickerProps = props; },
+    ref: node => {
+      if (!node) return;
+      node.pickerProps = props;
+      const step = event => {
+        const button = node.querySelector("[data-chat-provider-model-picker]");
+        if (!button || props.disabled || props.selectedModels || props.open) return;
+        const popup = node.sliderPopup;
+        if (popup?.matches(":popover-open")) popup.stepPreset(event.detail);
+        else if (!openHomelabPresets(node, button, event.detail)) return;
+        event.preventDefault();
+      };
+      node.addEventListener("homelab-step", step);
+      return () => node.removeEventListener("homelab-step", step);
+    },
     onClickCapture(event) {
       const button = event.target.closest("[data-chat-provider-model-picker]");
       if (!button || !event.isTrusted || event.shiftKey || props.disabled ||
@@ -27,7 +40,7 @@ function homelabPicker(jsx, Picker, props) {
   });
 }
 
-function openHomelabPresets(host, button) {
+function openHomelabPresets(host, button, direction = 0) {
   if (!HTMLElement.prototype.showPopover) return false;
   const props = () => host.pickerProps;
   const initial = props();
@@ -186,7 +199,7 @@ function openHomelabPresets(host, button) {
         ? { id: descriptor(s.id, s.model).id, value: s.effort }
         : undefined;
       props().onInstanceModelChange(s.id, s.model, { homelabEffort, focusComposer: false });
-      slider.focus({ preventScroll: true });
+      if (!automatic) slider.focus({ preventScroll: true });
     } else position();
   }
   function fillModels() {
@@ -233,6 +246,24 @@ function openHomelabPresets(host, button) {
   slider.onkeydown = event => {
     if (event.key === "Enter" && editor.hidden) { event.preventDefault(); select(); }
   };
+  let automatic = !!direction;
+  let timer;
+  panel.onpointerdown = () => { automatic = false; clearTimeout(timer); };
+  panel.stepPreset = delta => {
+    if (!editor.hidden) return;
+    let next = slider.valueAsNumber + delta;
+    while (stops[next] && reason(stops[next])) next += delta;
+    if (stops[next]) {
+      slider.value = next;
+      draw();
+      select();
+    }
+    if (automatic) {
+      clearTimeout(timer);
+      timer = setTimeout(() => panel.hidePopover(), 1100);
+    }
+  };
+  host.sliderPopup = panel;
   document.body.append(panel);
   const observer = new ResizeObserver(() => {
     if (!button.isConnected) panel.hidePopover();
@@ -240,6 +271,8 @@ function openHomelabPresets(host, button) {
   });
   panel.ontoggle = () => {
     if (!panel.matches(":popover-open")) {
+      clearTimeout(timer);
+      if (host.sliderPopup === panel) delete host.sliderPopup;
       observer.disconnect();
       window.removeEventListener("resize", reposition);
       panel.remove();
@@ -252,6 +285,7 @@ function openHomelabPresets(host, button) {
   draw();
   panel.classList.add("ready");
   if (matched < 0 && !status.textContent) status.textContent = "Current model is outside these presets.";
-  slider.focus({ preventScroll: true });
+  if (automatic) panel.stepPreset(direction);
+  else slider.focus({ preventScroll: true });
   return true;
 }

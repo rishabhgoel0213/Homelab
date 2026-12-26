@@ -60,5 +60,6 @@ index = client / "index.html"
 html = index.read_text()
 assert html.count("<head>") == 1 and 'type="importmap"' not in html
 css = (here / "picker.css").read_text()
-html = html.replace("<head>", f'<head>\n<script type="importmap">{mapping}</script>\n<style>{css}</style>')
+keys = (here / "keys.js").read_text()
+html = html.replace("<head>", f'<head>\n<script type="importmap">{mapping}</script>\n<style>{css}</style><script>{keys}</script>')
 index.write_text(html)
