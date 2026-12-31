@@ -16,10 +16,14 @@ Local, deterministic Gmail inbox organizer powered by `Jev-Style-2B-Decision-v4-
   - `inbox-organizer-watch.service` polls `gog gmail history --since <historyId>` every 30 seconds using existing `gog` credentials, persists the cursor in SQLite (`watcher_state`), skips idle/non-INBOX/already-processed events without loading `jev-score-v2`, advances past its own label mutations to avoid self-triggering, and recovers automatically from expired history (`404`) or transient errors.
   - `inbox-organizer.timer` runs `inbox-organizer.service` every 6 hours (`00/6:00:00`, `Persistent=true`) as a reconciliation fallback, serialized with the watcher via `/srv/state/inbox-organizer/organizer.lock`.
 
+- **Multi-account support**:
+  - Additional accounts (such as `terpmail` under `homelab.inboxOrganizer.extraAccounts.terpmail`) run with independent state directories (`/srv/state/inbox-organizer/<name>`), SQLite cursors/audit logs, 30s delta watchers (`inbox-organizer-watch-<name>.service`), 6h reconciliation timers (`inbox-organizer-<name>.timer`), and per-account policy profiles (`personal` or conservative `academic`), while sharing `/srv/state/inbox-organizer/models`.
+
 ## CLI & Operations
 
 ```bash
 inbox-organizer status
+inbox-organizer --state-dir /srv/state/inbox-organizer/terpmail --account r1shabhg@terpmail.umd.edu status
 inbox-organizer audit --limit 20
 inbox-organizer watch --mode shadow --once
 inbox-organizer run --mode shadow --max 50

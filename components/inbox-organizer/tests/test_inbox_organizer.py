@@ -49,7 +49,7 @@ class FakeGog:
     def verify_account(self) -> None:
         return None
 
-    def resolve_labels(self) -> dict[str, str]:
+    def resolve_labels(self, *, allow_missing: bool = False) -> dict[str, str]:
         return dict(LABEL_MAP)
 
     def search_message_ids(self, query: str, max_results: int) -> list[str]:
@@ -536,6 +536,52 @@ class InboxOrganizerTests(unittest.TestCase):
         self.assertEqual(ids, ["a", "b", "c"])
         self.assertIn("--page", seen_args[1])
         self.assertIn("tok1", seen_args[1])
+
+    def test_academic_policy_protects_coursework_and_direct_umd_while_allowing_bulk_promo(self) -> None:
+        confident_low = MOD.ModelScores(
+            category_choice="low_priority",
+            category_probabilities={"important": 0.01, "receipt": 0.01, "low_priority": 0.92, "keep_inbox": 0.06},
+            protected_prob=0.10,
+            latency_ms=10.0,
+        )
+        protected_academic = [
+            # Direct non-bulk email from umd.edu (no List-Unsubscribe)
+            make_email("a1", frm="Prof. Smith <smith@umd.edu>", subject="Quick question"),
+            # Canvas / Gradescope / Piazza notifications
+            make_email("a2", frm="Canvas <notifications@instructure.com>", subject="New announcement", extra_headers={"list-unsubscribe": "<x>"}),
+            make_email("a3", frm="Gradescope <no-reply@gradescope.com>", subject="HW3 graded"),
+            # Academic critical keyword even with List-Unsubscribe
+            make_email("a4", frm="UMD News <news@umd.edu>", subject="Spring Registration Deadline Reminder", extra_headers={"list-unsubscribe": "<x>"}),
+            # Reply thread
+            make_email("a5", frm="External Collab <collab@example.org>", subject="Re: notes", extra_headers={"in-reply-to": "<id1>"}),
+            # Forum / mailing list
+            make_email("a6", frm="Physics List <phys-list@umd.edu>", subject="Weekly digest", labels=("INBOX", "CATEGORY_FORUMS"), extra_headers={"list-unsubscribe": "<x>"}),
+        ]
+        for email in protected_academic:
+            dec = MOD.decide_action(email, confident_low, LABEL_MAP, account="r1shabhg@terpmail.umd.edu", policy="academic")
+            self.assertNotIn("INBOX", dec.remove_labels, f"Academic policy wrongly archived {email.message_id}: {dec}")
+            self.assertTrue(dec.guards, f"Expected academic guard for {email.message_id}")
+
+        # Pure non-academic bulk promo with List-Unsubscribe and low protected prob IS archivable.
+        promo = make_email(
+            "a_promo",
+            frm="Campus Bookstore Promo <deals@shop.example.com>",
+            subject="20% off hoodies this weekend!",
+            labels=("INBOX", "CATEGORY_PROMOTIONS"),
+            extra_headers={"list-unsubscribe": "<https://shop.example.com/unsub>"},
+        )
+        dec_ok = MOD.decide_action(promo, confident_low, LABEL_MAP, account="r1shabhg@terpmail.umd.edu", policy="academic")
+        self.assertEqual(dec_ok.action, "archive_low_priority")
+        self.assertEqual(dec_ok.remove_labels, ("INBOX",))
+
+        # Shadow mode allows missing custom labels without failing; live mode fails closed.
+        gog = MOD.GogClient(account="r1shabhg@terpmail.umd.edu")
+        gog._run_json = lambda args, retries=5: {"labels": [{"id": "IMPORTANT", "name": "IMPORTANT"}]}  # type: ignore[method-assign]
+        shadow_map = gog.resolve_labels(allow_missing=True)
+        self.assertEqual(shadow_map["Receipts"], "<missing:Receipts>")
+        self.assertEqual(shadow_map["Low Priority"], "<missing:Low Priority>")
+        with self.assertRaises(RuntimeError):
+            gog.resolve_labels(allow_missing=False)
 
 
 if __name__ == "__main__":

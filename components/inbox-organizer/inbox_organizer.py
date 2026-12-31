@@ -36,6 +36,7 @@ from typing import Any, Protocol
 
 POLICY_VERSION = "2026-12-31.v2"
 DEFAULT_ACCOUNT = "rishabhgoel0213@gmail.com"
+DEFAULT_POLICY = "personal"
 DEFAULT_STATE_DIR = Path("/srv/state/inbox-organizer")
 
 MODEL_REPO = "chaoliangUNSW/Jev-Style-2B-Decision-v4-GGUF"
@@ -61,6 +62,21 @@ THRESHOLDS = {
     "important_min": 0.70,
     "protected_max": 0.45,
 }
+
+POLICY_THRESHOLDS: dict[str, dict[str, float]] = {
+    "personal": THRESHOLDS,
+    "academic": {
+        "receipt_min": 0.60,
+        "low_priority_min": 0.75,
+        "low_priority_promo_unsub_min": 0.50,
+        "important_min": 0.70,
+        "protected_max": 0.30,
+    },
+}
+
+
+def effective_policy_version(policy: str) -> str:
+    return POLICY_VERSION if policy == "personal" else f"{POLICY_VERSION}:{policy}"
 
 CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 HTML_SCRIPT_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
@@ -113,6 +129,37 @@ PROTECTED_DOMAINS = (
     "labcorpmessage.com",
     "labcorpsolutions.com",
     "accounts.google.com",
+)
+
+ACADEMIC_ALWAYS_PROTECTED_DOMAINS = (
+    "instructure.com",
+    "gradescope.com",
+    "piazza.com",
+    "edstem.org",
+    "cern.ch",
+    "login.gov",
+    "patientpop.com",
+    "labcorp.com",
+    "labcorpmessage.com",
+    "labcorpsolutions.com",
+    "accounts.google.com",
+)
+
+ACADEMIC_DIRECT_DOMAINS = (
+    "umd.edu",
+    "terpmail.umd.edu",
+)
+
+ACADEMIC_CRITICAL_RE = re.compile(
+    r"\b(canvas|elms|gradescope|piazza|edstem|testudo|registrar|bursar|"
+    r"financial aid|scholarship|tuition|billing statement|advisor|advising|"
+    r"syllabus|exam|midterm|final exam|quiz|assignment|homework|lab report|"
+    r"grade[ds]?|incomplete|enrollment|waitlist|registration|course|"
+    r"phys\d{3}|math\d{3}|cmsc\d{3}|stat\d{3}|neur\d{3}|bsci\d{3}|"
+    r"lhcb|cern|research|lab meeting|colloquium|seminar|internship|"
+    r"interview|offer letter|application|deadline|transcript|graduation|"
+    r"honors|professor|prof\.)\b",
+    re.IGNORECASE,
 )
 
 DECISION_QUESTIONS = [
@@ -297,7 +344,11 @@ def render_email_state(email: EmailRecord, body_chars: int = 450) -> str:
     )
 
 
-def evaluate_guards(email: EmailRecord, account: str = DEFAULT_ACCOUNT) -> tuple[str, ...]:
+def evaluate_guards(
+    email: EmailRecord,
+    account: str = DEFAULT_ACCOUNT,
+    policy: str = DEFAULT_POLICY,
+) -> tuple[str, ...]:
     """Return deterministic protection reasons; non-empty means NEVER archive."""
     reasons: list[str] = []
     labels = set(email.label_ids)
@@ -307,13 +358,29 @@ def evaluate_guards(email: EmailRecord, account: str = DEFAULT_ACCOUNT) -> tuple
     snippet = email.snippet or ""
     head_text = f"{from_hdr}\n{subj}\n{snippet}"
     from_subj = f"{from_hdr}\n{subj}"
+    has_unsub = "list-unsubscribe" in h
+    is_reply = "in-reply-to" in h or "references" in h
 
     if "STARRED" in labels or "YELLOW_STAR" in labels:
         reasons.append("starred")
     if "SENT" in labels or account.lower() in from_hdr:
         reasons.append("self_sent")
-    if any(dom in from_hdr for dom in PROTECTED_DOMAINS):
-        reasons.append("protected_domain")
+    if policy == "academic":
+        if any(dom in from_hdr for dom in ACADEMIC_ALWAYS_PROTECTED_DOMAINS):
+            reasons.append("protected_domain")
+        if is_reply:
+            reasons.append("reply_thread")
+        if "CATEGORY_FORUMS" in labels:
+            reasons.append("academic_forum")
+        if any(dom in from_hdr for dom in ACADEMIC_DIRECT_DOMAINS) and (
+            not has_unsub or "CATEGORY_PERSONAL" in labels
+        ):
+            reasons.append("academic_direct")
+        if ACADEMIC_CRITICAL_RE.search(from_subj):
+            reasons.append("academic_critical")
+    else:
+        if any(dom in from_hdr for dom in PROTECTED_DOMAINS):
+            reasons.append("protected_domain")
     if SECURITY_RE.search(head_text):
         reasons.append("security_notice")
     if MEDICAL_RE.search(from_subj):
@@ -334,9 +401,13 @@ def decide_action(
     scores: ModelScores,
     label_map: dict[str, str],
     account: str = DEFAULT_ACCOUNT,
+    policy: str = DEFAULT_POLICY,
 ) -> Decision:
     """Apply deterministic policy rules and calibrated thresholds."""
-    guards = evaluate_guards(email, account=account)
+    if policy not in POLICY_THRESHOLDS:
+        raise ValueError(f"Unsupported policy: {policy}")
+    thresholds = POLICY_THRESHOLDS[policy]
+    guards = evaluate_guards(email, account=account, policy=policy)
     labels = set(email.label_ids)
     has_unsub = "list-unsubscribe" in email.headers
     is_promo = "CATEGORY_PROMOTIONS" in labels
@@ -350,8 +421,8 @@ def decide_action(
     receipts_id = label_map["Receipts"]
     low_priority_id = label_map["Low Priority"]
 
-    if not guards and p_prot <= THRESHOLDS["protected_max"]:
-        if p_rec >= THRESHOLDS["receipt_min"] and p_rec >= p_low and p_rec >= p_imp:
+    if not guards and p_prot <= thresholds["protected_max"]:
+        if p_rec >= thresholds["receipt_min"] and p_rec >= p_low and p_rec >= p_imp:
             add = () if receipts_id in labels else (receipts_id,)
             rem = ("INBOX",) if "INBOX" in labels else ()
             return Decision(
@@ -365,7 +436,7 @@ def decide_action(
         if (
             is_promo
             and has_unsub
-            and p_low >= THRESHOLDS["low_priority_promo_unsub_min"]
+            and p_low >= thresholds["low_priority_promo_unsub_min"]
             and p_low >= p_rec
             and p_low >= p_imp
         ):
@@ -379,7 +450,7 @@ def decide_action(
                 reason=f"promo+unsub low_priority p={p_low:.2f} prot={p_prot:.2f}",
                 scores=scores,
             )
-        if p_low >= THRESHOLDS["low_priority_min"] and p_low > p_rec and p_low > p_imp:
+        if p_low >= thresholds["low_priority_min"] and p_low > p_rec and p_low > p_imp:
             add = () if low_priority_id in labels else (low_priority_id,)
             rem = ("INBOX",) if "INBOX" in labels else ()
             return Decision(
@@ -392,7 +463,7 @@ def decide_action(
             )
 
     should_flag_imp = (
-        p_imp >= THRESHOLDS["important_min"]
+        p_imp >= thresholds["important_min"]
         or "security_notice" in guards
         or "action_or_billing_warning" in guards
     )
@@ -468,15 +539,15 @@ class GogClient:
                 f"Expected authenticated gog account {self.account!r}, got: {proc.stdout.strip()[:200]}"
             )
 
-    def resolve_labels(self) -> dict[str, str]:
+    def resolve_labels(self, *, allow_missing: bool = False) -> dict[str, str]:
         data = self._run_json(["gmail", "labels", "list"])
         labels = data.get("labels") or []
         by_name = {lbl["name"]: lbl["id"] for lbl in labels if "name" in lbl and "id" in lbl}
         required = ("IMPORTANT", "Receipts", "Low Priority")
         missing = [name for name in required if name not in by_name]
-        if missing:
+        if missing and not allow_missing:
             raise RuntimeError(f"Missing required Gmail labels: {', '.join(missing)}")
-        return {name: by_name[name] for name in required}
+        return {name: by_name.get(name, f"<missing:{name}>") for name in required}
 
     def search_message_ids(self, query: str, max_results: int) -> list[str]:
         data = self._run_json(["gmail", "messages", "search", query, "--max", str(max_results)])
@@ -716,14 +787,14 @@ class StateStore:
         )
         self.conn.commit()
 
-    def is_processed(self, message_id: str, mode: str) -> bool:
+    def is_processed(self, message_id: str, mode: str, policy: str = DEFAULT_POLICY) -> bool:
         # Live mode ignores shadow-only rows so cutover processes messages cleanly.
         cur = self.conn.execute(
             """
             SELECT 1 FROM processed_messages
             WHERE message_id = ? AND mode = ? AND policy_version = ?
             """,
-            (message_id, mode, POLICY_VERSION),
+            (message_id, mode, effective_policy_version(policy)),
         )
         return cur.fetchone() is not None
 
@@ -734,6 +805,7 @@ class StateStore:
         run_id: str,
         action: str,
         applied: bool,
+        policy: str = DEFAULT_POLICY,
     ) -> None:
         self.conn.execute(
             """
@@ -741,7 +813,7 @@ class StateStore:
                 (message_id, mode, policy_version, run_id, processed_at, action, applied)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (message_id, mode, POLICY_VERSION, run_id, utc_now(), action, int(applied)),
+            (message_id, mode, effective_policy_version(policy), run_id, utc_now(), action, int(applied)),
         )
         self.conn.commit()
 
@@ -816,19 +888,23 @@ def _process_message_ids(
     mode: str,
     message_ids: list[str],
     source_label: str,
+    policy: str = DEFAULT_POLICY,
     reprocess: bool = False,
     record_if_empty: bool = True,
 ) -> dict[str, Any]:
     if mode not in ("shadow", "live"):
         raise ValueError(f"Unsupported mode: {mode}")
+    if policy not in POLICY_THRESHOLDS:
+        raise ValueError(f"Unsupported policy: {policy}")
 
+    policy_ver = effective_policy_version(policy)
     started_at = utc_now()
     run_id = f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
 
     pending_ids: list[str] = []
     skipped = 0
     for mid in message_ids:
-        if not reprocess and store.is_processed(mid, mode):
+        if not reprocess and store.is_processed(mid, mode, policy=policy):
             skipped += 1
         else:
             pending_ids.append(mid)
@@ -842,6 +918,7 @@ def _process_message_ids(
     mutations_applied = 0
     processed = 0
     latencies_ms: list[float] = []
+    missing_labels: list[str] = []
     report_items: dict[str, list[dict[str, Any]]] = {
         "archive_receipt": [],
         "archive_low_priority": [],
@@ -850,14 +927,15 @@ def _process_message_ids(
     }
 
     if pending_ids:
-        label_map = gog.resolve_labels()
+        label_map = gog.resolve_labels(allow_missing=(mode == "shadow"))
+        missing_labels = [name for name, lid in label_map.items() if lid.startswith("<missing:")]
         classifier = classifier_factory()
         try:
             for mid in pending_ids:
                 email = gog.get_message(mid)
                 state_text = render_email_state(email)
                 scores = classifier.score(state_text)
-                decision = decide_action(email, scores, label_map, account=gog.account)
+                decision = decide_action(email, scores, label_map, account=gog.account, policy=policy)
                 latencies_ms.append(scores.latency_ms)
 
                 applied = False
@@ -871,8 +949,10 @@ def _process_message_ids(
                     "event": "triage",
                     "run_id": run_id,
                     "timestamp": utc_now(),
+                    "account": gog.account,
                     "mode": mode,
-                    "policy_version": POLICY_VERSION,
+                    "policy": policy,
+                    "policy_version": policy_ver,
                     "model_id": f"{MODEL_REPO}@{MODEL_REVISION[:12]}:{MODEL_QUANT}",
                     "message_id": email.message_id,
                     "thread_id": email.thread_id,
@@ -888,7 +968,7 @@ def _process_message_ids(
                     "scores": asdict(scores),
                 }
                 store.append_audit(audit_entry)
-                store.mark_processed(email.message_id, mode, run_id, decision.action, applied)
+                store.mark_processed(email.message_id, mode, run_id, decision.action, applied, policy=policy)
 
                 counts[decision.action] += 1
                 processed += 1
@@ -913,13 +993,15 @@ def _process_message_ids(
         "finished_at": utc_now(),
         "account": gog.account,
         "mode": mode,
-        "policy_version": POLICY_VERSION,
+        "policy": policy,
+        "policy_version": policy_ver,
         "model_id": f"{MODEL_REPO}@{MODEL_REVISION[:12]}:{MODEL_QUANT}",
         "query": source_label,
         "scanned": len(message_ids),
         "processed": processed,
         "skipped": skipped,
         "mutations_applied": mutations_applied,
+        "missing_labels": missing_labels,
         "counts": counts,
         "mean_latency_ms": round(sum(latencies_ms) / len(latencies_ms), 1) if latencies_ms else 0.0,
         "items": report_items,
@@ -938,6 +1020,7 @@ def run_organize(
     mode: str,
     query: str,
     max_messages: int,
+    policy: str = DEFAULT_POLICY,
     reprocess: bool = False,
 ) -> dict[str, Any]:
     if mode not in ("shadow", "live"):
@@ -968,6 +1051,7 @@ def run_organize(
         mode=mode,
         message_ids=message_ids,
         source_label=query,
+        policy=policy,
         reprocess=reprocess,
         record_if_empty=True,
     )
@@ -979,6 +1063,7 @@ def poll_history_once(
     classifier_factory: Callable[[], Classifier],
     store: StateStore,
     mode: str,
+    policy: str = DEFAULT_POLICY,
     reconcile_max: int = 50,
 ) -> dict[str, Any]:
     """Run one Gmail history delta poll cycle with safe cursor advancement.
@@ -1006,6 +1091,7 @@ def poll_history_once(
                 mode=mode,
                 query="in:inbox",
                 max_messages=reconcile_max,
+                policy=policy,
                 reprocess=False,
             )
             store.set_history_cursor(gog.account, mode, pre_watermark, "bootstrap")
@@ -1029,6 +1115,7 @@ def poll_history_once(
                 mode=mode,
                 query="in:inbox",
                 max_messages=reconcile_max,
+                policy=policy,
                 reprocess=False,
             )
             store.set_history_cursor(gog.account, mode, pre_watermark, "expired_reconcile")
@@ -1053,7 +1140,7 @@ def poll_history_once(
             }
 
         # Filter out already-processed IDs in SQLite first (prevents self-triggering).
-        unprocessed_ids = [mid for mid in changed_ids if not store.is_processed(mid, mode)]
+        unprocessed_ids = [mid for mid in changed_ids if not store.is_processed(mid, mode, policy=policy)]
         inbox_candidates: list[str] = []
         for mid in unprocessed_ids:
             try:
@@ -1082,6 +1169,7 @@ def poll_history_once(
             mode=mode,
             message_ids=inbox_candidates,
             source_label="history:in:inbox",
+            policy=policy,
             reprocess=False,
             record_if_empty=False,
         )
@@ -1110,6 +1198,7 @@ def watch_loop(
     mode: str,
     interval_sec: int,
     reconcile_max: int,
+    policy: str = DEFAULT_POLICY,
     once: bool = False,
 ) -> None:
     gog.verify_account()
@@ -1130,6 +1219,7 @@ def watch_loop(
                 classifier_factory=classifier_factory,
                 store=store,
                 mode=mode,
+                policy=policy,
                 reconcile_max=reconcile_max,
             )
             backoff = interval_sec
@@ -1230,8 +1320,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path(os.environ.get("INBOX_ORGANIZER_STATE_DIR", str(DEFAULT_STATE_DIR))),
     )
     ap.add_argument(
+        "--models-dir",
+        type=Path,
+        default=Path(os.environ["INBOX_ORGANIZER_MODELS_DIR"])
+        if os.environ.get("INBOX_ORGANIZER_MODELS_DIR")
+        else None,
+    )
+    ap.add_argument(
         "--account",
         default=os.environ.get("INBOX_ORGANIZER_ACCOUNT", DEFAULT_ACCOUNT),
+    )
+    ap.add_argument(
+        "--policy",
+        choices=tuple(POLICY_THRESHOLDS.keys()),
+        default=os.environ.get("INBOX_ORGANIZER_POLICY", DEFAULT_POLICY),
     )
     sub = ap.add_subparsers(dest="command", required=True)
 
@@ -1283,7 +1385,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    models_dir = args.state_dir / "models"
+    models_dir = args.models_dir or (args.state_dir / "models")
 
     if args.command == "download-model":
         snap = ensure_model_downloaded(models_dir)
@@ -1352,6 +1454,7 @@ def main(argv: list[str] | None = None) -> int:
                     mode=args.mode,
                     query=args.query,
                     max_messages=args.max,
+                    policy=args.policy,
                     reprocess=args.reprocess,
                 )
             if args.as_json:
@@ -1373,6 +1476,7 @@ def main(argv: list[str] | None = None) -> int:
                 mode=args.mode,
                 interval_sec=args.interval,
                 reconcile_max=args.reconcile_max,
+                policy=args.policy,
                 once=args.once,
             )
             return 0

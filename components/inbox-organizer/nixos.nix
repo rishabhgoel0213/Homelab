@@ -14,6 +14,100 @@ let
   gogStateDir = "${homelab.paths.stateRoot}/google-workspace";
   unstablePkgs = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
   package = import ./package.nix { inherit pkgs unstablePkgs; };
+
+  enabledExtraAccounts = lib.filterAttrs (_: acc: acc.enable) cfg.extraAccounts;
+
+  mkAccountUnits =
+    name: acc:
+    let
+      accStateDir = "${stateDir}/${name}";
+      commonEnv = {
+        INBOX_ORGANIZER_STATE_DIR = accStateDir;
+        INBOX_ORGANIZER_MODELS_DIR = "${stateDir}/models";
+        INBOX_ORGANIZER_ACCOUNT = acc.account;
+        INBOX_ORGANIZER_MODE = acc.mode;
+        INBOX_ORGANIZER_POLICY = acc.policy;
+        INBOX_ORGANIZER_MAX_MESSAGES = toString acc.maxMessages;
+        INBOX_ORGANIZER_POLL_INTERVAL = toString acc.pollInterval;
+        INBOX_ORGANIZER_THREADS = toString acc.threads;
+        OMP_NUM_THREADS = toString acc.threads;
+        HF_HOME = "${stateDir}/models";
+        GOG_STATE_DIR = gogStateDir;
+      };
+      commonServiceConfig = {
+        User = "rishabh";
+        Group = "users";
+        WorkingDirectory = accStateDir;
+        UMask = "0077";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = "read-only";
+        ReadWritePaths = [
+          accStateDir
+          "${stateDir}/models"
+          gogStateDir
+        ];
+      };
+    in
+    {
+      services = {
+        "inbox-organizer-${name}" = {
+          description = "Local Jev-Style Gmail Inbox Organizer [${name}] (${acc.mode} mode)";
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          path = [
+            pkgs.coreutils
+            "/run/current-system/sw"
+          ];
+          environment = commonEnv;
+          serviceConfig = commonServiceConfig // {
+            Type = "oneshot";
+            ExecStart = "${package.cli}/bin/inbox-organizer run --mode ${acc.mode} --policy ${acc.policy}";
+            TimeoutStartSec = "15min";
+          };
+        };
+
+        "inbox-organizer-watch-${name}" = {
+          description = "Local Jev-Style Gmail Inbox Organizer delta watcher [${name}] (${acc.mode} mode)";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          path = [
+            pkgs.coreutils
+            "/run/current-system/sw"
+          ];
+          environment = commonEnv;
+          serviceConfig = commonServiceConfig // {
+            Type = "simple";
+            ExecStart = "${package.cli}/bin/inbox-organizer watch --mode ${acc.mode} --policy ${acc.policy} --interval ${toString acc.pollInterval}";
+            Restart = "on-failure";
+            RestartSec = "10s";
+          };
+        };
+      };
+
+      timers = {
+        "inbox-organizer-${name}" = {
+          description = "Periodic reconciliation fallback for local Gmail Inbox Organizer [${name}]";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = acc.interval;
+            Persistent = true;
+            RandomizedDelaySec = "3m";
+            Unit = "inbox-organizer-${name}.service";
+          };
+        };
+      };
+    };
+
+  extraServices = lib.foldl' (
+    acc: name: acc // (mkAccountUnits name enabledExtraAccounts.${name}).services
+  ) { } (builtins.attrNames enabledExtraAccounts);
+
+  extraTimers = lib.foldl' (
+    acc: name: acc // (mkAccountUnits name enabledExtraAccounts.${name}).timers
+  ) { } (builtins.attrNames enabledExtraAccounts);
 in
 {
   options.homelab.inboxOrganizer = {
@@ -57,6 +151,58 @@ in
       default = 10;
       description = "CPU thread count passed to jev-score-v2.";
     };
+
+    extraAccounts = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            enable = mkEnableOption "additional Gmail account for local Inbox Organizer";
+            account = mkOption {
+              type = types.str;
+              description = "Authenticated Gmail account email in gog.";
+            };
+            mode = mkOption {
+              type = types.enum [
+                "shadow"
+                "live"
+              ];
+              default = "shadow";
+              description = "Execution mode for this account.";
+            };
+            policy = mkOption {
+              type = types.enum [
+                "personal"
+                "academic"
+              ];
+              default = "academic";
+              description = "Protection and threshold policy profile for this account.";
+            };
+            interval = mkOption {
+              type = types.str;
+              default = "00/6:00:00";
+              description = "systemd OnCalendar schedule for reconciliation fallback.";
+            };
+            pollInterval = mkOption {
+              type = types.ints.positive;
+              default = 30;
+              description = "Seconds between Gmail history delta polls.";
+            };
+            maxMessages = mkOption {
+              type = types.ints.positive;
+              default = 50;
+              description = "Maximum recent inbox messages inspected per reconciliation run.";
+            };
+            threads = mkOption {
+              type = types.ints.positive;
+              default = 10;
+              description = "CPU thread count passed to jev-score-v2.";
+            };
+          };
+        }
+      );
+      default = { };
+      description = "Additional independent Gmail accounts sharing the local Jev-Style model cache.";
+    };
   };
 
   config = mkIf cfg.enable {
@@ -65,9 +211,10 @@ in
     systemd.tmpfiles.rules = [
       "d ${stateDir} 0700 rishabh users - -"
       "d ${stateDir}/models 0700 rishabh users - -"
-    ];
+    ] ++ map (name: "d ${stateDir}/${name} 0700 rishabh users - -") (builtins.attrNames enabledExtraAccounts);
 
-    systemd.services.inbox-organizer-download = {
+    systemd.services = extraServices // {
+      inbox-organizer-download = {
       description = "Download and verify pinned Jev-Style 2B v4 GGUF model for Inbox Organizer";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -89,9 +236,9 @@ in
         ProtectHome = "read-only";
         ReadWritePaths = [ stateDir ];
       };
-    };
+      };
 
-    systemd.services.inbox-organizer = {
+      inbox-organizer = {
       description = "Local Jev-Style Gmail Inbox Organizer (${cfg.mode} mode)";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -126,9 +273,9 @@ in
           gogStateDir
         ];
       };
-    };
+      };
 
-    systemd.services.inbox-organizer-watch = {
+      inbox-organizer-watch = {
       description = "Local Jev-Style Gmail Inbox Organizer delta watcher (${cfg.mode} mode)";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
@@ -166,16 +313,19 @@ in
           gogStateDir
         ];
       };
+      };
     };
 
-    systemd.timers.inbox-organizer = {
-      description = "Periodic reconciliation fallback for local Gmail Inbox Organizer";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = cfg.interval;
-        Persistent = true;
-        RandomizedDelaySec = "3m";
-        Unit = "inbox-organizer.service";
+    systemd.timers = extraTimers // {
+      inbox-organizer = {
+        description = "Periodic reconciliation fallback for local Gmail Inbox Organizer";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = cfg.interval;
+          Persistent = true;
+          RandomizedDelaySec = "3m";
+          Unit = "inbox-organizer.service";
+        };
       };
     };
 
