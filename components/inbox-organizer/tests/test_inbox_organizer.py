@@ -583,6 +583,13 @@ class InboxOrganizerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             gog.resolve_labels(allow_missing=False)
 
+    def test_cli_parser_accepts_policy_before_subcommand(self) -> None:
+        args = MOD.build_parser().parse_args(["--policy", "academic", "watch", "--mode", "shadow", "--interval", "30"])
+        self.assertEqual(args.policy, "academic")
+        self.assertEqual(args.command, "watch")
+        self.assertEqual(args.mode, "shadow")
+        self.assertEqual(args.interval, 30)
+
 
 if __name__ == "__main__":
     unittest.main()

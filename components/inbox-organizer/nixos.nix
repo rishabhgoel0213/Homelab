@@ -63,7 +63,7 @@ let
           environment = commonEnv;
           serviceConfig = commonServiceConfig // {
             Type = "oneshot";
-            ExecStart = "${package.cli}/bin/inbox-organizer run --mode ${acc.mode} --policy ${acc.policy}";
+            ExecStart = "${package.cli}/bin/inbox-organizer --policy ${acc.policy} run --mode ${acc.mode}";
             TimeoutStartSec = "15min";
           };
         };
@@ -80,7 +80,7 @@ let
           environment = commonEnv;
           serviceConfig = commonServiceConfig // {
             Type = "simple";
-            ExecStart = "${package.cli}/bin/inbox-organizer watch --mode ${acc.mode} --policy ${acc.policy} --interval ${toString acc.pollInterval}";
+            ExecStart = "${package.cli}/bin/inbox-organizer --policy ${acc.policy} watch --mode ${acc.mode} --interval ${toString acc.pollInterval}";
             Restart = "on-failure";
             RestartSec = "10s";
           };
