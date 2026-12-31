@@ -41,6 +41,10 @@ class FakeGog:
         self.account = MOD.DEFAULT_ACCOUNT
         self.messages = messages
         self.modifications: list[tuple[list[str], tuple[str, ...], tuple[str, ...]]] = []
+        self.history_id = 1000
+        self.history_events: list[tuple[int, str]] = []
+        self.expired_below = 0
+        self.fail_on_get: set[str] = set()
 
     def verify_account(self) -> None:
         return None
@@ -49,13 +53,53 @@ class FakeGog:
         return dict(LABEL_MAP)
 
     def search_message_ids(self, query: str, max_results: int) -> list[str]:
-        return list(self.messages.keys())[:max_results]
+        return [
+            mid
+            for mid, msg in self.messages.items()
+            if query != "in:inbox" or "INBOX" in msg.label_ids
+        ][:max_results]
 
     def get_message(self, message_id: str):
+        if message_id in self.fail_on_get:
+            raise RuntimeError(f"Transient failure fetching {message_id}")
+        if message_id not in self.messages:
+            raise MOD.MessageNotFoundError(f"404 {message_id}")
         return self.messages[message_id]
+
+    def get_message_metadata(self, message_id: str):
+        msg = self.get_message(message_id)
+        return msg.label_ids, str(self.history_id)
+
+    def get_latest_history_id(self) -> str:
+        return str(self.history_id)
+
+    def list_history(self, since_history_id: str):
+        since = int(since_history_id)
+        if since < self.expired_below:
+            raise MOD.HistoryExpiredError("404 notFound")
+        ids = []
+        for hid, mid in self.history_events:
+            if hid > since and mid not in ids:
+                ids.append(mid)
+        return str(self.history_id), ids
 
     def batch_modify(self, message_ids, add_labels, remove_labels):
         self.modifications.append((list(message_ids), tuple(add_labels), tuple(remove_labels)))
+        self.history_id += 1
+        for mid in message_ids:
+            self.history_events.append((self.history_id, mid))
+            msg = self.messages[mid]
+            new_labels = tuple(
+                lbl for lbl in (set(msg.label_ids) | set(add_labels)) - set(remove_labels)
+            )
+            self.messages[mid] = MOD.EmailRecord(
+                message_id=msg.message_id,
+                thread_id=msg.thread_id,
+                label_ids=new_labels,
+                headers=msg.headers,
+                snippet=msg.snippet,
+                body_text=msg.body_text,
+            )
         return {"ok": True}
 
 
@@ -245,6 +289,105 @@ class InboxOrganizerTests(unittest.TestCase):
         self.assertAlmostEqual(MOD.extract_noul_prob({"no": 0.75, "yes": 0.25}), 0.25)
         with self.assertRaises(ValueError):
             MOD.extract_noul_prob({"unexpected": 0.5})
+
+    def test_history_watcher_idle_new_mail_no_self_trigger_failure_and_expiry(self) -> None:
+        m_old = make_email("old1", frm="Store <receipts@store.example>", subject="Old receipt")
+        gog = FakeGog({"old1": m_old})
+        clf = FakeClassifier(
+            {
+                "Old receipt": MOD.ModelScores(
+                    category_choice="receipt",
+                    category_probabilities={"important": 0.02, "receipt": 0.85, "low_priority": 0.03, "keep_inbox": 0.10},
+                    protected_prob=0.10,
+                    latency_ms=10.0,
+                ),
+                "New promo": MOD.ModelScores(
+                    category_choice="low_priority",
+                    category_probabilities={"important": 0.01, "receipt": 0.02, "low_priority": 0.90, "keep_inbox": 0.07},
+                    protected_prob=0.08,
+                    latency_ms=10.0,
+                ),
+                "Expired arrival": MOD.ModelScores(
+                    category_choice="receipt",
+                    category_probabilities={"important": 0.02, "receipt": 0.88, "low_priority": 0.02, "keep_inbox": 0.08},
+                    protected_prob=0.10,
+                    latency_ms=10.0,
+                ),
+            }
+        )
+        loads = 0
+
+        def factory():
+            nonlocal loads
+            loads += 1
+            return clf
+
+        with tempfile.TemporaryDirectory() as td:
+            store = MOD.StateStore(Path(td))
+            try:
+                # 1. Bootstrap processes initial inbox mail and advances past self-mutation.
+                r1 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r1["event"], "bootstrap")
+                self.assertEqual(r1["processed"], 1)
+                self.assertEqual(r1["mutations_applied"], 1)
+                self.assertEqual(loads, 1)
+
+                # 2. Immediate next poll is a pure idle no-op (no self-trigger, no classifier load).
+                r2 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r2["event"], "idle")
+                self.assertEqual(loads, 1)
+
+                # 3. Label change on already-processed or non-INBOX message does NOT load classifier.
+                m_sent = make_email("sent1", labels=("SENT",), subject="Sent mail")
+                gog.messages["sent1"] = m_sent
+                gog.history_id += 1
+                gog.history_events.append((gog.history_id, "old1"))
+                gog.history_events.append((gog.history_id, "sent1"))
+                r3 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r3["event"], "filtered_noop")
+                self.assertEqual(loads, 1)
+
+                # 4. New INBOX arrival fails transiently -> cursor MUST NOT advance.
+                m_new = make_email("new1", frm="Promo <promo@example.com>", subject="New promo")
+                gog.messages["new1"] = m_new
+                gog.history_id += 1
+                gog.history_events.append((gog.history_id, "new1"))
+                cursor_before = store.get_watcher_state(gog.account, "live")["history_id"]
+                gog.fail_on_get.add("new1")
+                with self.assertRaises(RuntimeError):
+                    MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(store.get_watcher_state(gog.account, "live")["history_id"], cursor_before)
+
+                # 5. Retry after transient failure succeeds, classifies new1, and advances past self-mutation.
+                gog.fail_on_get.clear()
+                r5 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r5["event"], "processed")
+                self.assertEqual(r5["processed"], 1)
+                self.assertEqual(r5["mutations_applied"], 1)
+                self.assertEqual(loads, 2)
+
+                # 6. Next poll after live mutation is idle (no self-trigger).
+                r6 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r6["event"], "idle")
+                self.assertEqual(loads, 2)
+
+                # 7. Restart recovery: reopen StateStore from disk and verify cursor persisted.
+                store.close()
+                store = MOD.StateStore(Path(td))
+                self.assertEqual(store.get_watcher_state(gog.account, "live")["history_id"], r6["cursor"])
+
+                # 8. Expired history (404) triggers reconciliation + fresh cursor.
+                m_exp = make_email("exp1", frm="Store <billing@store.example>", subject="Expired arrival")
+                gog.messages["exp1"] = m_exp
+                gog.history_id += 100
+                gog.expired_below = gog.history_id - 10
+                r8 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r8["event"], "expired_reconcile")
+                self.assertEqual(r8["processed"], 1)
+                self.assertEqual(r8["mutations_applied"], 1)
+                self.assertEqual(loads, 3)
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":

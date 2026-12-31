@@ -36,8 +36,14 @@ in
 
     interval = mkOption {
       type = types.str;
-      default = "00/3:00:00";
-      description = "systemd OnCalendar schedule for inbox triage runs (default: every 3 hours).";
+      default = "00/6:00:00";
+      description = "systemd OnCalendar schedule for periodic reconciliation fallback runs (default: every 6 hours).";
+    };
+
+    pollInterval = mkOption {
+      type = types.ints.positive;
+      default = 30;
+      description = "Seconds between Gmail history delta polls in inbox-organizer-watch.service.";
     };
 
     maxMessages = mkOption {
@@ -122,8 +128,48 @@ in
       };
     };
 
+    systemd.services.inbox-organizer-watch = {
+      description = "Local Jev-Style Gmail Inbox Organizer delta watcher (${cfg.mode} mode)";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      path = [
+        pkgs.coreutils
+        "/run/current-system/sw"
+      ];
+      environment = {
+        INBOX_ORGANIZER_STATE_DIR = stateDir;
+        INBOX_ORGANIZER_ACCOUNT = cfg.account;
+        INBOX_ORGANIZER_MODE = cfg.mode;
+        INBOX_ORGANIZER_MAX_MESSAGES = toString cfg.maxMessages;
+        INBOX_ORGANIZER_POLL_INTERVAL = toString cfg.pollInterval;
+        INBOX_ORGANIZER_THREADS = toString cfg.threads;
+        OMP_NUM_THREADS = toString cfg.threads;
+        HF_HOME = "${stateDir}/models";
+        GOG_STATE_DIR = gogStateDir;
+      };
+      serviceConfig = {
+        Type = "simple";
+        User = "rishabh";
+        Group = "users";
+        WorkingDirectory = stateDir;
+        ExecStart = "${package.cli}/bin/inbox-organizer watch --mode ${cfg.mode} --interval ${toString cfg.pollInterval}";
+        Restart = "on-failure";
+        RestartSec = "10s";
+        UMask = "0077";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = "read-only";
+        ReadWritePaths = [
+          stateDir
+          gogStateDir
+        ];
+      };
+    };
+
     systemd.timers.inbox-organizer = {
-      description = "Run local Gmail Inbox Organizer every 3 hours";
+      description = "Periodic reconciliation fallback for local Gmail Inbox Organizer";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = cfg.interval;

@@ -12,13 +12,16 @@ Local, deterministic Gmail inbox organizer powered by `Jev-Style-2B-Decision-v4-
   - Processed-message SQLite DB: `/srv/state/inbox-organizer/state.db`
   - Append-only reversible audit log: `/srv/state/inbox-organizer/audit.jsonl`
   - Latest run summary: `/srv/state/inbox-organizer/last-run.json`
-- **Schedule**: `inbox-organizer.timer` runs every 3 hours (`00/3:00:00`, `Persistent=true`).
+- **Triggering & reconciliation**:
+  - `inbox-organizer-watch.service` polls `gog gmail history --since <historyId>` every 30 seconds using existing `gog` credentials, persists the cursor in SQLite (`watcher_state`), skips idle/non-INBOX/already-processed events without loading `jev-score-v2`, advances past its own label mutations to avoid self-triggering, and recovers automatically from expired history (`404`) or transient errors.
+  - `inbox-organizer.timer` runs `inbox-organizer.service` every 6 hours (`00/6:00:00`, `Persistent=true`) as a reconciliation fallback, serialized with the watcher via `/srv/state/inbox-organizer/organizer.lock`.
 
 ## CLI & Operations
 
 ```bash
 inbox-organizer status
 inbox-organizer audit --limit 20
+inbox-organizer watch --mode shadow --once
 inbox-organizer run --mode shadow --max 50
 inbox-organizer revert <run_id|message_id> [--dry-run]
 ```

@@ -15,16 +15,20 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import fcntl
 import html
 import importlib.util
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -413,6 +417,14 @@ def decide_action(
     )
 
 
+class HistoryExpiredError(RuntimeError):
+    """Raised when Gmail reports the persisted historyId is expired (404)."""
+
+
+class MessageNotFoundError(RuntimeError):
+    """Raised when a message referenced in history no longer exists (404)."""
+
+
 class GogClient:
     """Thin, rate-limit-aware wrapper around the gog Gmail CLI.
 
@@ -437,6 +449,11 @@ class GogClient:
                     time.sleep(delay)
                     delay = min(delay * 2.0, 30.0)
                     continue
+            if "404" in err or "notFound" in err or "Requested entity was not found" in err:
+                if len(args) >= 2 and args[0] == "gmail" and args[1] == "history":
+                    raise HistoryExpiredError(err[:300])
+                if len(args) >= 2 and args[0] == "gmail" and args[1] == "get":
+                    raise MessageNotFoundError(err[:300])
             raise RuntimeError(f"gog {' '.join(args[:4])} failed ({proc.returncode}): {err[:300]}")
         raise RuntimeError(f"gog rate-limited after {retries} retries")
 
@@ -468,6 +485,41 @@ class GogClient:
     def get_message(self, message_id: str) -> EmailRecord:
         data = self._run_json(["gmail", "get", message_id, "--format", "full"])
         return parse_gog_message(data)
+
+    def get_message_metadata(self, message_id: str) -> tuple[tuple[str, ...], str]:
+        data = self._run_json(["gmail", "get", message_id, "--format", "metadata"])
+        msg = data.get("message") if isinstance(data.get("message"), dict) else data
+        labels = tuple(msg.get("labelIds") or ())
+        history_id = str(msg.get("historyId") or "")
+        return labels, history_id
+
+    def list_history(self, since_history_id: str) -> tuple[str, list[str]]:
+        data = self._run_json(["gmail", "history", "--since", str(since_history_id), "--all"])
+        new_hist = str(data.get("historyId") or since_history_id)
+        raw_msgs = data.get("messages") or []
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for mid in raw_msgs:
+            s = str(mid)
+            if s and s not in seen:
+                seen.add(s)
+                deduped.append(s)
+        return new_hist, deduped
+
+    def get_latest_history_id(self) -> str:
+        ids = self.search_message_ids("in:inbox", max_results=1)
+        if not ids:
+            ids = self.search_message_ids("in:anywhere", max_results=1)
+        if not ids:
+            raise RuntimeError("Cannot bootstrap Gmail historyId: mailbox returned no messages")
+        _, msg_hist = self.get_message_metadata(ids[0])
+        if not msg_hist:
+            raise RuntimeError(f"Message {ids[0]} metadata did not include historyId")
+        try:
+            latest_hist, _ = self.list_history(msg_hist)
+            return latest_hist
+        except HistoryExpiredError:
+            return msg_hist
 
     def batch_modify(
         self,
@@ -600,6 +652,57 @@ class StateStore:
             )
             """
         )
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS watcher_state (
+                account TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                history_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_poll_at TEXT NOT NULL,
+                last_event TEXT NOT NULL,
+                PRIMARY KEY (account, mode)
+            )
+            """
+        )
+        self.conn.commit()
+
+    def get_watcher_state(self, account: str, mode: str) -> dict[str, str] | None:
+        cur = self.conn.execute(
+            """
+            SELECT history_id, updated_at, last_poll_at, last_event
+            FROM watcher_state
+            WHERE account = ? AND mode = ?
+            """,
+            (account, mode),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        return {
+            "history_id": row[0],
+            "updated_at": row[1],
+            "last_poll_at": row[2],
+            "last_event": row[3],
+        }
+
+    def set_history_cursor(self, account: str, mode: str, history_id: str, event: str) -> None:
+        now = utc_now()
+        self.conn.execute(
+            """
+            INSERT INTO watcher_state (account, mode, history_id, updated_at, last_poll_at, last_event)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account, mode) DO UPDATE SET
+                history_id = excluded.history_id,
+                updated_at = CASE
+                    WHEN watcher_state.history_id != excluded.history_id THEN excluded.updated_at
+                    ELSE watcher_state.updated_at
+                END,
+                last_poll_at = excluded.last_poll_at,
+                last_event = excluded.last_event
+            """,
+            (account, mode, str(history_id), now, now, event),
+        )
         self.conn.commit()
 
     def is_processed(self, message_id: str, mode: str) -> bool:
@@ -674,15 +777,36 @@ class StateStore:
         self.conn.close()
 
 
-def run_organize(
+@contextlib.contextmanager
+def state_lock(state_dir: Path) -> Iterator[None]:
+    """Serialize watcher and periodic reconciliation runs across processes."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = state_dir / "organizer.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def _max_history_id(a: str, b: str) -> str:
+    try:
+        return str(max(int(a), int(b)))
+    except ValueError:
+        return b or a
+
+
+def _process_message_ids(
     *,
     gog: GogClient,
-    classifier: Classifier,
+    classifier_factory: Callable[[], Classifier],
     store: StateStore,
     mode: str,
-    query: str,
-    max_messages: int,
+    message_ids: list[str],
+    source_label: str,
     reprocess: bool = False,
+    record_if_empty: bool = True,
 ) -> dict[str, Any]:
     if mode not in ("shadow", "live"):
         raise ValueError(f"Unsupported mode: {mode}")
@@ -690,9 +814,13 @@ def run_organize(
     started_at = utc_now()
     run_id = f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
 
-    gog.verify_account()
-    label_map = gog.resolve_labels()
-    message_ids = gog.search_message_ids(query, max_results=max_messages)
+    pending_ids: list[str] = []
+    skipped = 0
+    for mid in message_ids:
+        if not reprocess and store.is_processed(mid, mode):
+            skipped += 1
+        else:
+            pending_ids.append(mid)
 
     counts = {
         "archive_receipt": 0,
@@ -701,7 +829,6 @@ def run_organize(
         "keep_inbox": 0,
     }
     mutations_applied = 0
-    skipped = 0
     processed = 0
     latencies_ms: list[float] = []
     report_items: dict[str, list[dict[str, Any]]] = {
@@ -711,61 +838,63 @@ def run_organize(
         "keep_inbox": [],
     }
 
-    for mid in message_ids:
-        if not reprocess and store.is_processed(mid, mode):
-            skipped += 1
-            continue
+    if pending_ids:
+        label_map = gog.resolve_labels()
+        classifier = classifier_factory()
+        try:
+            for mid in pending_ids:
+                email = gog.get_message(mid)
+                state_text = render_email_state(email)
+                scores = classifier.score(state_text)
+                decision = decide_action(email, scores, label_map, account=gog.account)
+                latencies_ms.append(scores.latency_ms)
 
-        email = gog.get_message(mid)
-        state_text = render_email_state(email)
-        scores = classifier.score(state_text)
-        decision = decide_action(email, scores, label_map, account=gog.account)
-        latencies_ms.append(scores.latency_ms)
+                applied = False
+                has_mutation = bool(decision.add_labels or decision.remove_labels)
+                if mode == "live" and has_mutation:
+                    gog.batch_modify([email.message_id], decision.add_labels, decision.remove_labels)
+                    applied = True
+                    mutations_applied += 1
 
-        applied = False
-        has_mutation = bool(decision.add_labels or decision.remove_labels)
-        if mode == "live" and has_mutation:
-            gog.batch_modify([email.message_id], decision.add_labels, decision.remove_labels)
-            applied = True
-            mutations_applied += 1
+                audit_entry = {
+                    "event": "triage",
+                    "run_id": run_id,
+                    "timestamp": utc_now(),
+                    "mode": mode,
+                    "policy_version": POLICY_VERSION,
+                    "model_id": f"{MODEL_REPO}@{MODEL_REVISION[:12]}:{MODEL_QUANT}",
+                    "message_id": email.message_id,
+                    "thread_id": email.thread_id,
+                    "from": sanitize_text(email.headers.get("from", ""), 160),
+                    "subject": sanitize_text(email.headers.get("subject", ""), 200),
+                    "action": decision.action,
+                    "applied": applied,
+                    "add_labels": list(decision.add_labels),
+                    "remove_labels": list(decision.remove_labels),
+                    "previous_labels": list(email.label_ids),
+                    "guards": list(decision.guards),
+                    "reason": decision.reason,
+                    "scores": asdict(scores),
+                }
+                store.append_audit(audit_entry)
+                store.mark_processed(email.message_id, mode, run_id, decision.action, applied)
 
-        audit_entry = {
-            "event": "triage",
-            "run_id": run_id,
-            "timestamp": utc_now(),
-            "mode": mode,
-            "policy_version": POLICY_VERSION,
-            "model_id": f"{MODEL_REPO}@{MODEL_REVISION[:12]}:{MODEL_QUANT}",
-            "message_id": email.message_id,
-            "thread_id": email.thread_id,
-            "from": sanitize_text(email.headers.get("from", ""), 160),
-            "subject": sanitize_text(email.headers.get("subject", ""), 200),
-            "action": decision.action,
-            "applied": applied,
-            "add_labels": list(decision.add_labels),
-            "remove_labels": list(decision.remove_labels),
-            "previous_labels": list(email.label_ids),
-            "guards": list(decision.guards),
-            "reason": decision.reason,
-            "scores": asdict(scores),
-        }
-        store.append_audit(audit_entry)
-        store.mark_processed(email.message_id, mode, run_id, decision.action, applied)
-
-        counts[decision.action] += 1
-        processed += 1
-        report_items[decision.action].append(
-            {
-                "message_id": email.message_id,
-                "from": audit_entry["from"],
-                "subject": audit_entry["subject"],
-                "add_labels": audit_entry["add_labels"],
-                "remove_labels": audit_entry["remove_labels"],
-                "guards": audit_entry["guards"],
-                "reason": decision.reason,
-                "applied": applied,
-            }
-        )
+                counts[decision.action] += 1
+                processed += 1
+                report_items[decision.action].append(
+                    {
+                        "message_id": email.message_id,
+                        "from": audit_entry["from"],
+                        "subject": audit_entry["subject"],
+                        "add_labels": audit_entry["add_labels"],
+                        "remove_labels": audit_entry["remove_labels"],
+                        "guards": audit_entry["guards"],
+                        "reason": decision.reason,
+                        "applied": applied,
+                    }
+                )
+        finally:
+            classifier.close()
 
     summary = {
         "run_id": run_id,
@@ -775,7 +904,7 @@ def run_organize(
         "mode": mode,
         "policy_version": POLICY_VERSION,
         "model_id": f"{MODEL_REPO}@{MODEL_REVISION[:12]}:{MODEL_QUANT}",
-        "query": query,
+        "query": source_label,
         "scanned": len(message_ids),
         "processed": processed,
         "skipped": skipped,
@@ -784,8 +913,230 @@ def run_organize(
         "mean_latency_ms": round(sum(latencies_ms) / len(latencies_ms), 1) if latencies_ms else 0.0,
         "items": report_items,
     }
-    store.record_run(summary)
+    if processed > 0 or record_if_empty:
+        store.record_run(summary)
     return summary
+
+
+def run_organize(
+    *,
+    gog: GogClient,
+    classifier: Classifier | None = None,
+    classifier_factory: Callable[[], Classifier] | None = None,
+    store: StateStore,
+    mode: str,
+    query: str,
+    max_messages: int,
+    reprocess: bool = False,
+) -> dict[str, Any]:
+    if mode not in ("shadow", "live"):
+        raise ValueError(f"Unsupported mode: {mode}")
+
+    gog.verify_account()
+    message_ids = gog.search_message_ids(query, max_results=max_messages)
+
+    if classifier_factory is None:
+        if classifier is None:
+            raise ValueError("Either classifier or classifier_factory must be provided")
+
+        class _BorrowedClassifier:
+            def score(self, state_text: str) -> ModelScores:
+                return classifier.score(state_text)
+
+            def close(self) -> None:
+                return None
+
+        factory: Callable[[], Classifier] = _BorrowedClassifier
+    else:
+        factory = classifier_factory
+
+    return _process_message_ids(
+        gog=gog,
+        classifier_factory=factory,
+        store=store,
+        mode=mode,
+        message_ids=message_ids,
+        source_label=query,
+        reprocess=reprocess,
+        record_if_empty=True,
+    )
+
+
+def poll_history_once(
+    *,
+    gog: GogClient,
+    classifier_factory: Callable[[], Classifier],
+    store: StateStore,
+    mode: str,
+    reconcile_max: int = 50,
+) -> dict[str, Any]:
+    """Run one Gmail history delta poll cycle with safe cursor advancement.
+
+    Guarantees:
+    - Never loads the local classifier on idle polls or non-INBOX/already-processed events.
+    - Never advances the persisted history cursor if processing fails.
+    - Automatically reconciles and re-bootstraps if Gmail reports expired history (404).
+    - Advances past our own live label mutations to avoid self-triggering.
+    """
+    if mode not in ("shadow", "live"):
+        raise ValueError(f"Unsupported mode: {mode}")
+
+    with state_lock(store.state_dir):
+        ws = store.get_watcher_state(gog.account, mode)
+        if ws is None:
+            latest = gog.get_latest_history_id()
+            summary = run_organize(
+                gog=gog,
+                classifier_factory=classifier_factory,
+                store=store,
+                mode=mode,
+                query="in:inbox",
+                max_messages=reconcile_max,
+                reprocess=False,
+            )
+            if summary["mutations_applied"] > 0:
+                latest = _max_history_id(latest, gog.get_latest_history_id())
+            store.set_history_cursor(gog.account, mode, latest, "bootstrap")
+            return {
+                "event": "bootstrap",
+                "cursor": latest,
+                "processed": summary["processed"],
+                "mutations_applied": summary["mutations_applied"],
+                "run_id": summary["run_id"] if summary["processed"] > 0 else None,
+            }
+
+        cursor = ws["history_id"]
+        try:
+            new_history_id, changed_ids = gog.list_history(cursor)
+        except HistoryExpiredError:
+            latest = gog.get_latest_history_id()
+            summary = run_organize(
+                gog=gog,
+                classifier_factory=classifier_factory,
+                store=store,
+                mode=mode,
+                query="in:inbox",
+                max_messages=reconcile_max,
+                reprocess=False,
+            )
+            if summary["mutations_applied"] > 0:
+                latest = _max_history_id(latest, gog.get_latest_history_id())
+            store.set_history_cursor(gog.account, mode, latest, "expired_reconcile")
+            return {
+                "event": "expired_reconcile",
+                "previous_cursor": cursor,
+                "cursor": latest,
+                "processed": summary["processed"],
+                "mutations_applied": summary["mutations_applied"],
+                "run_id": summary["run_id"] if summary["processed"] > 0 else None,
+            }
+
+        if not changed_ids:
+            next_cursor = _max_history_id(cursor, new_history_id)
+            store.set_history_cursor(gog.account, mode, next_cursor, "idle")
+            return {
+                "event": "idle",
+                "cursor": next_cursor,
+                "changed": 0,
+                "processed": 0,
+                "mutations_applied": 0,
+            }
+
+        # Filter out already-processed IDs in SQLite first (prevents self-triggering).
+        unprocessed_ids = [mid for mid in changed_ids if not store.is_processed(mid, mode)]
+        inbox_candidates: list[str] = []
+        for mid in unprocessed_ids:
+            try:
+                labels, _ = gog.get_message_metadata(mid)
+            except MessageNotFoundError:
+                continue
+            if "INBOX" in labels:
+                inbox_candidates.append(mid)
+
+        if not inbox_candidates:
+            next_cursor = _max_history_id(cursor, new_history_id)
+            store.set_history_cursor(gog.account, mode, next_cursor, "filtered_noop")
+            return {
+                "event": "filtered_noop",
+                "cursor": next_cursor,
+                "changed": len(changed_ids),
+                "processed": 0,
+                "mutations_applied": 0,
+            }
+
+        # Process only new INBOX arrivals; if anything raises, cursor is NOT advanced.
+        summary = _process_message_ids(
+            gog=gog,
+            classifier_factory=classifier_factory,
+            store=store,
+            mode=mode,
+            message_ids=inbox_candidates,
+            source_label="history:in:inbox",
+            reprocess=False,
+            record_if_empty=False,
+        )
+        next_cursor = _max_history_id(cursor, new_history_id)
+        if summary["mutations_applied"] > 0:
+            try:
+                post_hist, _ = gog.list_history(next_cursor)
+                next_cursor = _max_history_id(next_cursor, post_hist)
+            except HistoryExpiredError:
+                next_cursor = _max_history_id(next_cursor, gog.get_latest_history_id())
+
+        store.set_history_cursor(gog.account, mode, next_cursor, "processed")
+        return {
+            "event": "processed",
+            "cursor": next_cursor,
+            "changed": len(changed_ids),
+            "processed": summary["processed"],
+            "mutations_applied": summary["mutations_applied"],
+            "counts": summary["counts"],
+            "run_id": summary["run_id"],
+        }
+
+
+def watch_loop(
+    *,
+    gog: GogClient,
+    classifier_factory: Callable[[], Classifier],
+    store: StateStore,
+    mode: str,
+    interval_sec: int,
+    reconcile_max: int,
+    once: bool = False,
+) -> None:
+    gog.verify_account()
+    stop_requested = False
+
+    def _handle_signal(_signum: int, _frame: Any) -> None:
+        nonlocal stop_requested
+        stop_requested = True
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    backoff = interval_sec
+    while not stop_requested:
+        try:
+            res = poll_history_once(
+                gog=gog,
+                classifier_factory=classifier_factory,
+                store=store,
+                mode=mode,
+                reconcile_max=reconcile_max,
+            )
+            backoff = interval_sec
+            print(f"[{utc_now()}] watch {json.dumps(res, ensure_ascii=False)}", flush=True)
+        except Exception as exc:
+            print(f"[{utc_now()}] watch error (cursor preserved): {exc}", file=sys.stderr, flush=True)
+            backoff = min(max(interval_sec, backoff * 2), 300)
+
+        if once or stop_requested:
+            break
+
+        sleep_until = time.monotonic() + backoff
+        while not stop_requested and time.monotonic() < sleep_until:
+            time.sleep(min(1.0, max(0.0, sleep_until - time.monotonic())))
 
 
 def revert_target(
@@ -889,6 +1240,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--reprocess", action="store_true", help="Re-evaluate already-processed messages")
     p_run.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary")
 
+    p_watch = sub.add_parser("watch", help="Poll Gmail history deltas and organize new inbox mail")
+    p_watch.add_argument(
+        "--mode",
+        choices=("shadow", "live"),
+        default=os.environ.get("INBOX_ORGANIZER_MODE", "shadow"),
+    )
+    p_watch.add_argument(
+        "--interval",
+        type=int,
+        default=int(os.environ.get("INBOX_ORGANIZER_POLL_INTERVAL", "30")),
+    )
+    p_watch.add_argument(
+        "--reconcile-max",
+        type=int,
+        default=int(os.environ.get("INBOX_ORGANIZER_MAX_MESSAGES", "50")),
+    )
+    p_watch.add_argument("--threads", type=int, default=int(os.environ.get("INBOX_ORGANIZER_THREADS", "10")))
+    p_watch.add_argument("--once", action="store_true", help="Run a single history poll cycle and exit")
+
     sub.add_parser("download-model", help="Download and verify pinned local GGUF model")
 
     p_status = sub.add_parser("status", help="Show organizer status and last run summary")
@@ -919,6 +1289,11 @@ def main(argv: list[str] | None = None) -> int:
             last = json.loads(store.last_run_path.read_text(encoding="utf-8")) if store.last_run_path.exists() else None
             cur = store.conn.execute("SELECT mode, COUNT(*) FROM processed_messages GROUP BY mode")
             by_mode = dict(cur.fetchall())
+            watchers = {
+                m: ws
+                for m in ("live", "shadow")
+                if (ws := store.get_watcher_state(args.account, m)) is not None
+            }
             payload = {
                 "state_dir": str(args.state_dir),
                 "configured_mode": os.environ.get("INBOX_ORGANIZER_MODE", "shadow"),
@@ -926,6 +1301,7 @@ def main(argv: list[str] | None = None) -> int:
                 "model_repo": MODEL_REPO,
                 "model_revision": MODEL_REVISION,
                 "processed_by_mode": by_mode,
+                "watcher": watchers,
                 "last_run": last,
             }
             if args.as_json:
@@ -935,6 +1311,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Policy version : {POLICY_VERSION}")
                 print(f"Model          : {MODEL_REPO}@{MODEL_REVISION[:12]} ({MODEL_QUANT})")
                 print(f"Processed      : {by_mode}")
+                if watchers:
+                    print(f"Watcher        : {watchers}")
                 if last:
                     print(f"Last run       : {last['run_id']} ({last['mode']}) at {last['finished_at']} counts={last['counts']}")
             return 0
@@ -955,23 +1333,41 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "run":
             gog = GogClient(account=args.account)
-            classifier = JevStyleGGUFClassifier(models_dir=models_dir, threads=args.threads, verify=True)
-            try:
+
+            def _make_clf() -> Classifier:
+                return JevStyleGGUFClassifier(models_dir=models_dir, threads=args.threads, verify=True)
+
+            with state_lock(args.state_dir):
                 summary = run_organize(
                     gog=gog,
-                    classifier=classifier,
+                    classifier_factory=_make_clf,
                     store=store,
                     mode=args.mode,
                     query=args.query,
                     max_messages=args.max,
                     reprocess=args.reprocess,
                 )
-            finally:
-                classifier.close()
             if args.as_json:
                 print(json.dumps(summary, indent=2, ensure_ascii=False))
             else:
                 print(format_report(summary))
+            return 0
+
+        if args.command == "watch":
+            gog = GogClient(account=args.account)
+
+            def _make_watch_clf() -> Classifier:
+                return JevStyleGGUFClassifier(models_dir=models_dir, threads=args.threads, verify=True)
+
+            watch_loop(
+                gog=gog,
+                classifier_factory=_make_watch_clf,
+                store=store,
+                mode=args.mode,
+                interval_sec=args.interval,
+                reconcile_max=args.reconcile_max,
+                once=args.once,
+            )
             return 0
     finally:
         store.close()
