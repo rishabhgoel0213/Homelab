@@ -74,7 +74,10 @@
 
     privateDns.enable = true;
     canvasBridge.enable = true;
-    inboxOrganizer.enable = true;
+    inboxOrganizer = {
+      enable = true;
+      mode = "live";
+    };
 
     backrest = {
       enable = true;
