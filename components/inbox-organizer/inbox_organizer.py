@@ -103,6 +103,16 @@ DIRECT_MSG_INVITE_RE = re.compile(
     r"invitation to|invited you to|calendar invitation|rsvp)\b",
     re.IGNORECASE,
 )
+DAILY_ROLLUP_RE = re.compile(
+    r"\b(daily\s+inbox\s+roll[- ]?up|inbox\s+roll[- ]?up|daily\s+roll[- ]?up|"
+    r"daily\s+inbox\s+(digest|summary|briefing)|inbox\s+daily\s+(digest|summary|briefing))\b",
+    re.IGNORECASE,
+)
+
+SELF_EMAILS = (
+    "rishabhgoel0213@gmail.com",
+    "r1shabhg@terpmail.umd.edu",
+)
 
 PROTECTED_DOMAINS = (
     "umd.edu",
@@ -310,8 +320,10 @@ def evaluate_guards(email: EmailRecord, account: str = DEFAULT_ACCOUNT) -> tuple
 
     if "STARRED" in labels or "YELLOW_STAR" in labels:
         reasons.append("starred")
-    if "SENT" in labels or account.lower() in from_hdr:
+    if "SENT" in labels or account.lower() in from_hdr or any(addr in from_hdr for addr in SELF_EMAILS):
         reasons.append("self_sent")
+    if DAILY_ROLLUP_RE.search(from_subj):
+        reasons.append("daily_inbox_rollup")
     if any(dom in from_hdr for dom in PROTECTED_DOMAINS):
         reasons.append("protected_domain")
     if SECURITY_RE.search(head_text):
