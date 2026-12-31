@@ -80,8 +80,7 @@
       extraAccounts.terpmail = {
         enable = true;
         account = "r1shabhg@terpmail.umd.edu";
-        mode = "shadow";
-        policy = "academic";
+        mode = "live";
       };
     };
 

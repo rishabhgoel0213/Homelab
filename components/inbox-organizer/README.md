@@ -17,7 +17,7 @@ Local, deterministic Gmail inbox organizer powered by `Jev-Style-2B-Decision-v4-
   - `inbox-organizer.timer` runs `inbox-organizer.service` every 6 hours (`00/6:00:00`, `Persistent=true`) as a reconciliation fallback, serialized with the watcher via `/srv/state/inbox-organizer/organizer.lock`.
 
 - **Multi-account support**:
-  - Additional accounts (such as `terpmail` under `homelab.inboxOrganizer.extraAccounts.terpmail`) run with independent state directories (`/srv/state/inbox-organizer/<name>`), SQLite cursors/audit logs, 30s delta watchers (`inbox-organizer-watch-<name>.service`), 6h reconciliation timers (`inbox-organizer-<name>.timer`), and per-account policy profiles (`personal` or conservative `academic`), while sharing `/srv/state/inbox-organizer/models`.
+  - Additional accounts (such as `terpmail` under `homelab.inboxOrganizer.extraAccounts.terpmail`) run with independent state directories (`/srv/state/inbox-organizer/<name>`), SQLite cursors/audit logs, 30s delta watchers (`inbox-organizer-watch-<name>.service`), and 6h reconciliation timers (`inbox-organizer-<name>.timer`), sharing the exact same sorting policy, timing, and `/srv/state/inbox-organizer/models` cache.
 
 ## CLI & Operations
 

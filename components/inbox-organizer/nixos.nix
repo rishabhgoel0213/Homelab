@@ -26,11 +26,10 @@ let
         INBOX_ORGANIZER_MODELS_DIR = "${stateDir}/models";
         INBOX_ORGANIZER_ACCOUNT = acc.account;
         INBOX_ORGANIZER_MODE = acc.mode;
-        INBOX_ORGANIZER_POLICY = acc.policy;
-        INBOX_ORGANIZER_MAX_MESSAGES = toString acc.maxMessages;
-        INBOX_ORGANIZER_POLL_INTERVAL = toString acc.pollInterval;
-        INBOX_ORGANIZER_THREADS = toString acc.threads;
-        OMP_NUM_THREADS = toString acc.threads;
+        INBOX_ORGANIZER_MAX_MESSAGES = toString cfg.maxMessages;
+        INBOX_ORGANIZER_POLL_INTERVAL = toString cfg.pollInterval;
+        INBOX_ORGANIZER_THREADS = toString cfg.threads;
+        OMP_NUM_THREADS = toString cfg.threads;
         HF_HOME = "${stateDir}/models";
         GOG_STATE_DIR = gogStateDir;
       };
@@ -63,7 +62,7 @@ let
           environment = commonEnv;
           serviceConfig = commonServiceConfig // {
             Type = "oneshot";
-            ExecStart = "${package.cli}/bin/inbox-organizer --policy ${acc.policy} run --mode ${acc.mode}";
+            ExecStart = "${package.cli}/bin/inbox-organizer run --mode ${acc.mode}";
             TimeoutStartSec = "15min";
           };
         };
@@ -80,7 +79,7 @@ let
           environment = commonEnv;
           serviceConfig = commonServiceConfig // {
             Type = "simple";
-            ExecStart = "${package.cli}/bin/inbox-organizer --policy ${acc.policy} watch --mode ${acc.mode} --interval ${toString acc.pollInterval}";
+            ExecStart = "${package.cli}/bin/inbox-organizer watch --mode ${acc.mode} --interval ${toString cfg.pollInterval}";
             Restart = "on-failure";
             RestartSec = "10s";
           };
@@ -92,7 +91,7 @@ let
           description = "Periodic reconciliation fallback for local Gmail Inbox Organizer [${name}]";
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = acc.interval;
+            OnCalendar = cfg.interval;
             Persistent = true;
             RandomizedDelaySec = "3m";
             Unit = "inbox-organizer-${name}.service";
@@ -169,39 +168,11 @@ in
               default = "shadow";
               description = "Execution mode for this account.";
             };
-            policy = mkOption {
-              type = types.enum [
-                "personal"
-                "academic"
-              ];
-              default = "academic";
-              description = "Protection and threshold policy profile for this account.";
-            };
-            interval = mkOption {
-              type = types.str;
-              default = "00/6:00:00";
-              description = "systemd OnCalendar schedule for reconciliation fallback.";
-            };
-            pollInterval = mkOption {
-              type = types.ints.positive;
-              default = 30;
-              description = "Seconds between Gmail history delta polls.";
-            };
-            maxMessages = mkOption {
-              type = types.ints.positive;
-              default = 50;
-              description = "Maximum recent inbox messages inspected per reconciliation run.";
-            };
-            threads = mkOption {
-              type = types.ints.positive;
-              default = 10;
-              description = "CPU thread count passed to jev-score-v2.";
-            };
           };
         }
       );
       default = { };
-      description = "Additional independent Gmail accounts sharing the local Jev-Style model cache.";
+      description = "Additional independent Gmail accounts sharing the unified sorting policy, timing, and local Jev-Style model cache.";
     };
   };
 
