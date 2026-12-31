@@ -54,6 +54,7 @@ let
   imessageWsproxyPackage = pkgs.callPackage ./mautrix-wsproxy-package.nix { };
   whatsappConfig = yaml.generate "mautrix-whatsapp.yaml" {
     network = {
+      displayname_template = ''{{or .FullName .FirstName .BusinessName .PushName .Phone .RedactedPhone "Unknown user"}} (WA)'';
       os_name = "Rishabh's Matrix bridge";
       browser_name = "unknown";
       enable_status_broadcast = false;
