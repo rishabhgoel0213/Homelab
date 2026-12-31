@@ -494,16 +494,27 @@ class GogClient:
         return labels, history_id
 
     def list_history(self, since_history_id: str) -> tuple[str, list[str]]:
-        data = self._run_json(["gmail", "history", "--since", str(since_history_id), "--all"])
-        new_hist = str(data.get("historyId") or since_history_id)
-        raw_msgs = data.get("messages") or []
+        new_hist = str(since_history_id)
         seen: set[str] = set()
         deduped: list[str] = []
-        for mid in raw_msgs:
-            s = str(mid)
-            if s and s not in seen:
-                seen.add(s)
-                deduped.append(s)
+        page_token = ""
+        while True:
+            args = ["gmail", "history", "--since", str(since_history_id), "--all"]
+            if page_token:
+                args.extend(["--page", page_token])
+            data = self._run_json(args)
+            page_hist = str(data.get("historyId") or "")
+            if page_hist:
+                new_hist = _max_history_id(new_hist, page_hist)
+            for mid in data.get("messages") or []:
+                s = str(mid)
+                if s and s not in seen:
+                    seen.add(s)
+                    deduped.append(s)
+            next_token = str(data.get("nextPageToken") or "")
+            if not next_token or next_token == page_token:
+                break
+            page_token = next_token
         return new_hist, deduped
 
     def get_latest_history_id(self) -> str:
@@ -974,9 +985,12 @@ def poll_history_once(
 
     Guarantees:
     - Never loads the local classifier on idle polls or non-INBOX/already-processed events.
-    - Never advances the persisted history cursor if processing fails.
-    - Automatically reconciles and re-bootstraps if Gmail reports expired history (404).
-    - Advances past our own live label mutations to avoid self-triggering.
+    - Persists ONLY a watermark whose events have been fully consumed (never jumps to a
+      freshly fetched post-mutation watermark that could skip concurrent arrivals).
+    - Never advances the persisted history cursor if metadata fetch or processing fails.
+    - Automatically reconciles and re-bootstraps if Gmail reports expired history (404),
+      using a pre-reconcile watermark so arrivals during resync are never skipped.
+    - Avoids self-triggering on our own label mutations via processed_messages deduplication.
     """
     if mode not in ("shadow", "live"):
         raise ValueError(f"Unsupported mode: {mode}")
@@ -984,7 +998,7 @@ def poll_history_once(
     with state_lock(store.state_dir):
         ws = store.get_watcher_state(gog.account, mode)
         if ws is None:
-            latest = gog.get_latest_history_id()
+            pre_watermark = gog.get_latest_history_id()
             summary = run_organize(
                 gog=gog,
                 classifier_factory=classifier_factory,
@@ -994,12 +1008,10 @@ def poll_history_once(
                 max_messages=reconcile_max,
                 reprocess=False,
             )
-            if summary["mutations_applied"] > 0:
-                latest = _max_history_id(latest, gog.get_latest_history_id())
-            store.set_history_cursor(gog.account, mode, latest, "bootstrap")
+            store.set_history_cursor(gog.account, mode, pre_watermark, "bootstrap")
             return {
                 "event": "bootstrap",
-                "cursor": latest,
+                "cursor": pre_watermark,
                 "processed": summary["processed"],
                 "mutations_applied": summary["mutations_applied"],
                 "run_id": summary["run_id"] if summary["processed"] > 0 else None,
@@ -1009,7 +1021,7 @@ def poll_history_once(
         try:
             new_history_id, changed_ids = gog.list_history(cursor)
         except HistoryExpiredError:
-            latest = gog.get_latest_history_id()
+            pre_watermark = gog.get_latest_history_id()
             summary = run_organize(
                 gog=gog,
                 classifier_factory=classifier_factory,
@@ -1019,13 +1031,11 @@ def poll_history_once(
                 max_messages=reconcile_max,
                 reprocess=False,
             )
-            if summary["mutations_applied"] > 0:
-                latest = _max_history_id(latest, gog.get_latest_history_id())
-            store.set_history_cursor(gog.account, mode, latest, "expired_reconcile")
+            store.set_history_cursor(gog.account, mode, pre_watermark, "expired_reconcile")
             return {
                 "event": "expired_reconcile",
                 "previous_cursor": cursor,
-                "cursor": latest,
+                "cursor": pre_watermark,
                 "processed": summary["processed"],
                 "mutations_applied": summary["mutations_applied"],
                 "run_id": summary["run_id"] if summary["processed"] > 0 else None,
@@ -1075,14 +1085,11 @@ def poll_history_once(
             reprocess=False,
             record_if_empty=False,
         )
+        # Persist ONLY the watermark from list_history(cursor) that we fully consumed.
+        # Our own live label mutations (> next_cursor) will be filtered in O(1) via
+        # processed_messages on the next poll without loading the classifier, while any
+        # email that arrived during inference/mutation is guaranteed not to be skipped.
         next_cursor = _max_history_id(cursor, new_history_id)
-        if summary["mutations_applied"] > 0:
-            try:
-                post_hist, _ = gog.list_history(next_cursor)
-                next_cursor = _max_history_id(next_cursor, post_hist)
-            except HistoryExpiredError:
-                next_cursor = _max_history_id(next_cursor, gog.get_latest_history_id())
-
         store.set_history_cursor(gog.account, mode, next_cursor, "processed")
         return {
             "event": "processed",

@@ -332,9 +332,13 @@ class InboxOrganizerTests(unittest.TestCase):
                 self.assertEqual(r1["mutations_applied"], 1)
                 self.assertEqual(loads, 1)
 
-                # 2. Immediate next poll is a pure idle no-op (no self-trigger, no classifier load).
+                # 2. Immediate next poll sees only our own mutation on old1 -> filtered_noop (no classifier load),
+                #    and the following poll is pure idle.
                 r2 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
-                self.assertEqual(r2["event"], "idle")
+                self.assertEqual(r2["event"], "filtered_noop")
+                self.assertEqual(loads, 1)
+                r2b = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r2b["event"], "idle")
                 self.assertEqual(loads, 1)
 
                 # 3. Label change on already-processed or non-INBOX message does NOT load classifier.
@@ -366,15 +370,18 @@ class InboxOrganizerTests(unittest.TestCase):
                 self.assertEqual(r5["mutations_applied"], 1)
                 self.assertEqual(loads, 2)
 
-                # 6. Next poll after live mutation is idle (no self-trigger).
+                # 6. Next poll filters our own mutation on new1 without loading the classifier, then goes idle.
                 r6 = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
-                self.assertEqual(r6["event"], "idle")
+                self.assertEqual(r6["event"], "filtered_noop")
+                self.assertEqual(loads, 2)
+                r6b = MOD.poll_history_once(gog=gog, classifier_factory=factory, store=store, mode="live")
+                self.assertEqual(r6b["event"], "idle")
                 self.assertEqual(loads, 2)
 
                 # 7. Restart recovery: reopen StateStore from disk and verify cursor persisted.
                 store.close()
                 store = MOD.StateStore(Path(td))
-                self.assertEqual(store.get_watcher_state(gog.account, "live")["history_id"], r6["cursor"])
+                self.assertEqual(store.get_watcher_state(gog.account, "live")["history_id"], r6b["cursor"])
 
                 # 8. Expired history (404) triggers reconciliation + fresh cursor.
                 m_exp = make_email("exp1", frm="Store <billing@store.example>", subject="Expired arrival")
@@ -388,6 +395,147 @@ class InboxOrganizerTests(unittest.TestCase):
                 self.assertEqual(loads, 3)
             finally:
                 store.close()
+
+    def test_concurrent_arrival_during_inference_and_resync_is_never_skipped(self) -> None:
+        m_a = make_email("m_a", frm="Promo <promo@example.com>", subject="Promo A")
+        m_b = make_email("m_b", frm="Store <billing@store.example>", subject="Receipt B")
+        m_c = make_email("m_c", frm="Promo <promo@example.com>", subject="Promo C")
+        gog = FakeGog({"m_a": m_a})
+
+        receipt_scores = MOD.ModelScores(
+            category_choice="receipt",
+            category_probabilities={"important": 0.02, "receipt": 0.88, "low_priority": 0.02, "keep_inbox": 0.08},
+            protected_prob=0.10,
+            latency_ms=10.0,
+        )
+        promo_scores = MOD.ModelScores(
+            category_choice="low_priority",
+            category_probabilities={"important": 0.01, "receipt": 0.02, "low_priority": 0.90, "keep_inbox": 0.07},
+            protected_prob=0.08,
+            latency_ms=10.0,
+        )
+        injected_during_bootstrap = False
+        injected_during_inference = False
+
+        class RaceClassifier:
+            def score(self, state_text: str):
+                nonlocal injected_during_bootstrap, injected_during_inference
+                if "Promo A" in state_text and not injected_during_bootstrap:
+                    # Simulate email B arriving mid-bootstrap BEFORE bootstrap finishes.
+                    injected_during_bootstrap = True
+                    gog.messages["m_b"] = m_b
+                    gog.history_id += 5
+                    gog.history_events.append((gog.history_id, "m_b"))
+                    return promo_scores
+                if "Receipt B" in state_text and not injected_during_inference:
+                    # Simulate email C arriving mid-inference BEFORE B's live mutation finishes.
+                    injected_during_inference = True
+                    gog.messages["m_c"] = m_c
+                    gog.history_id += 5
+                    gog.history_events.append((gog.history_id, "m_c"))
+                    return receipt_scores
+                return promo_scores
+
+            def close(self) -> None:
+                return None
+
+        with tempfile.TemporaryDirectory() as td:
+            store = MOD.StateStore(Path(td))
+            try:
+                # 1. Bootstrap processes m_a while m_b arrives mid-bootstrap; pre_watermark preserves m_b.
+                r1 = MOD.poll_history_once(gog=gog, classifier_factory=RaceClassifier, store=store, mode="live")
+                self.assertEqual(r1["event"], "bootstrap")
+                self.assertEqual(r1["processed"], 1)
+
+                # 2. Next poll MUST catch m_b (not skipped!), while m_c arrives mid-inference.
+                r2 = MOD.poll_history_once(gog=gog, classifier_factory=RaceClassifier, store=store, mode="live")
+                self.assertEqual(r2["event"], "processed")
+                self.assertEqual(r2["processed"], 1)
+                self.assertTrue(store.is_processed("m_b", "live"))
+
+                # 3. Next poll MUST catch m_c (not skipped by m_b's live mutation!).
+                r3 = MOD.poll_history_once(gog=gog, classifier_factory=RaceClassifier, store=store, mode="live")
+                self.assertEqual(r3["event"], "processed")
+                self.assertEqual(r3["processed"], 1)
+                self.assertTrue(store.is_processed("m_c", "live"))
+
+                # 4. Poll after m_c only sees m_c's own mutation -> filtered_noop.
+                r4 = MOD.poll_history_once(gog=gog, classifier_factory=RaceClassifier, store=store, mode="live")
+                self.assertEqual(r4["event"], "filtered_noop")
+            finally:
+                store.close()
+
+    def test_partial_batch_failure_preserves_cursor_and_dedups_retry(self) -> None:
+        m1 = make_email("b1", frm="Promo <promo@example.com>", subject="Promo 1")
+        m2 = make_email("b2", frm="Promo <promo@example.com>", subject="Promo 2")
+        gog = FakeGog({})
+        clf = FakeClassifier(
+            {
+                "Promo": MOD.ModelScores(
+                    category_choice="low_priority",
+                    category_probabilities={"important": 0.01, "receipt": 0.02, "low_priority": 0.90, "keep_inbox": 0.07},
+                    protected_prob=0.08,
+                    latency_ms=10.0,
+                )
+            }
+        )
+        with tempfile.TemporaryDirectory() as td:
+            store = MOD.StateStore(Path(td))
+            try:
+                store.set_history_cursor(gog.account, "live", "1000", "bootstrap")
+                gog.messages["b1"] = m1
+                gog.messages["b2"] = m2
+                gog.history_id = 1010
+                gog.history_events.extend([(1005, "b1"), (1010, "b2")])
+
+                # Fail during get_message(b2) after b1 succeeds.
+                orig_get = gog.get_message
+                calls = {"b2": 0}
+
+                def flaky_get(mid: str):
+                    if mid == "b2":
+                        calls["b2"] += 1
+                        if calls["b2"] == 2:  # 1st call is get_message_metadata, 2nd is full get_message
+                            raise RuntimeError("transient 503")
+                    return orig_get(mid)
+
+                gog.get_message = flaky_get  # type: ignore[method-assign]
+                with self.assertRaises(RuntimeError):
+                    MOD.poll_history_once(gog=gog, classifier_factory=lambda: clf, store=store, mode="live")
+
+                # Cursor MUST remain 1000, while b1 is already recorded as processed.
+                self.assertEqual(store.get_watcher_state(gog.account, "live")["history_id"], "1000")
+                self.assertTrue(store.is_processed("b1", "live"))
+                self.assertFalse(store.is_processed("b2", "live"))
+
+                # Retry skips b1, processes only b2, and advances cursor to 1010.
+                gog.get_message = orig_get  # type: ignore[method-assign]
+                r_retry = MOD.poll_history_once(gog=gog, classifier_factory=lambda: clf, store=store, mode="live")
+                self.assertEqual(r_retry["event"], "processed")
+                self.assertEqual(r_retry["processed"], 1)
+                self.assertTrue(store.is_processed("b2", "live"))
+                self.assertEqual(r_retry["cursor"], "1011")  # b1's live mutation bumped history_id to 1011
+            finally:
+                store.close()
+
+    def test_list_history_pagination_collects_all_pages(self) -> None:
+        gog = MOD.GogClient()
+        pages = [
+            {"historyId": "2001", "messages": ["a", "b"], "nextPageToken": "tok1"},
+            {"historyId": "2005", "messages": ["b", "c"], "nextPageToken": ""},
+        ]
+        seen_args: list[list[str]] = []
+
+        def fake_run(args: list[str], retries: int = 5):
+            seen_args.append(args)
+            return pages[len(seen_args) - 1]
+
+        gog._run_json = fake_run  # type: ignore[method-assign]
+        hist_id, ids = gog.list_history("2000")
+        self.assertEqual(hist_id, "2005")
+        self.assertEqual(ids, ["a", "b", "c"])
+        self.assertIn("--page", seen_args[1])
+        self.assertIn("tok1", seen_args[1])
 
 
 if __name__ == "__main__":
