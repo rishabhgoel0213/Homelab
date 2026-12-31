@@ -104,8 +104,9 @@ DIRECT_MSG_INVITE_RE = re.compile(
     re.IGNORECASE,
 )
 DAILY_ROLLUP_RE = re.compile(
-    r"\b(daily\s+inbox\s+roll[- ]?up|inbox\s+roll[- ]?up|daily\s+roll[- ]?up|"
-    r"daily\s+inbox\s+(digest|summary|briefing)|inbox\s+daily\s+(digest|summary|briefing))\b",
+    r"\b(daily\s+(inbox|email|mail)\s+roll[- ]?up|(inbox|email|mail)\s+roll[- ]?up|"
+    r"daily\s+roll[- ]?up|daily\s+(inbox|email|mail)\s+(digest|summary|briefing)|"
+    r"(inbox|email|mail)\s+daily\s+(digest|summary|briefing))\b",
     re.IGNORECASE,
 )
 

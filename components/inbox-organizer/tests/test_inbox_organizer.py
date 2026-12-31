@@ -171,9 +171,10 @@ class InboxOrganizerTests(unittest.TestCase):
             make_email("m7", frm="Bluehost <no-reply@bluehost.com>", subject="Your hosting services expire soon."),
             make_email("m8", frm="LinkedIn <notifications-noreply@linkedin.com>", subject="You have 1 new message"),
             make_email("m9", frm="Spotify <no-reply@spotify.com>", subject="You're now on Spotify Free."),
-            make_email("m10", frm="Rollup Bot <bot@example.com>", subject="Daily Inbox Rollup — Dec 31, 2026"),
-            make_email("m11", frm="Digest <noreply@example.com>", subject="Inbox Roll-Up: 4 items"),
-            make_email("m12", frm="Rishabh <r1shabhg@terpmail.umd.edu>", subject="Cross-account note"),
+            make_email("m10", frm="Rollup Bot <bot@example.com>", subject="Daily Email Rollup — 2026-12-31"),
+            make_email("m11", frm="Rollup Bot <bot@example.com>", subject="Daily Email Rollup — 2025-01-15"),
+            make_email("m12", frm="Digest <noreply@example.com>", subject="Daily Inbox Roll-Up: 4 items"),
+            make_email("m13", frm="Rishabh <r1shabhg@terpmail.umd.edu>", subject="Cross-account note"),
         ]
         for email in protected_cases:
             decision = MOD.decide_action(email, confident_low, LABEL_MAP)
