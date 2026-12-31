@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-POLICY_VERSION = "2026-12-31.v1"
+POLICY_VERSION = "2026-12-31.v2"
 DEFAULT_ACCOUNT = "rishabhgoel0213@gmail.com"
 DEFAULT_STATE_DIR = Path("/srv/state/inbox-organizer")
 
@@ -499,6 +499,17 @@ def ensure_model_downloaded(models_dir: Path) -> Path:
     return Path(snap)
 
 
+def extract_noul_prob(prot_probs: dict[str, Any]) -> float:
+    """Extract calibrated positive probability from a Jev-Style noul result."""
+    for key in ("true", "True", "yes", "Yes"):
+        if key in prot_probs:
+            return float(prot_probs[key])
+    for key in ("false", "False", "no", "No"):
+        if key in prot_probs:
+            return 1.0 - float(prot_probs[key])
+    raise ValueError(f"Unexpected noul probability keys: {sorted(prot_probs)}")
+
+
 class JevStyleGGUFClassifier:
     """Local Jev-Style 2B v4 GGUF classifier backed by jev-score-v2 on CPU."""
 
@@ -534,7 +545,7 @@ class JevStyleGGUFClassifier:
         cat_res, prot_res = results[0], results[1]
         cat_probs = {k: float(v) for k, v in (cat_res.get("probabilities") or {}).items()}
         prot_probs = prot_res.get("probabilities") or {}
-        prot_p = float(prot_probs.get("yes", 1.0 - float(prot_probs.get("no", 0.0))))
+        prot_p = extract_noul_prob(prot_probs)
         return ModelScores(
             category_choice=str(cat_res.get("answer") or "keep_inbox"),
             category_probabilities=cat_probs,

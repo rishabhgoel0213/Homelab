@@ -240,6 +240,12 @@ class InboxOrganizerTests(unittest.TestCase):
         self.assertNotIn("\x07", rendered)
         self.assertLess(len(rendered), 600)
 
+    def test_extract_noul_prob_supports_true_false_and_yes_no(self) -> None:
+        self.assertAlmostEqual(MOD.extract_noul_prob({"false": 0.82, "true": 0.18}), 0.18)
+        self.assertAlmostEqual(MOD.extract_noul_prob({"no": 0.75, "yes": 0.25}), 0.25)
+        with self.assertRaises(ValueError):
+            MOD.extract_noul_prob({"unexpected": 0.5})
+
 
 if __name__ == "__main__":
     unittest.main()
