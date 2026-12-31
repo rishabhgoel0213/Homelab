@@ -553,6 +553,23 @@
               touch "$out"
             '';
 
+        inbox-organizer =
+          pkgs.runCommand "inbox-organizer-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.ruff
+              ];
+            }
+            ''
+              export PYTHONDONTWRITEBYTECODE=1
+              ruff check ${./components/inbox-organizer/inbox_organizer.py} ${./components/inbox-organizer/tests/test_inbox_organizer.py}
+              python3 -m py_compile ${./components/inbox-organizer/inbox_organizer.py}
+              INBOX_ORGANIZER_SCRIPT=${./components/inbox-organizer/inbox_organizer.py} \
+                python3 ${./components/inbox-organizer/tests/test_inbox_organizer.py}
+              touch "$out"
+            '';
+
         t3code-update =
           pkgs.runCommand "t3code-update-check"
             {

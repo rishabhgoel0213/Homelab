@@ -39,6 +39,7 @@
     ../../components/matrix/nixos.nix
     ../../components/backrest/nixos.nix
     ../../components/canvas-bridge/nixos.nix
+    ../../components/inbox-organizer/nixos.nix
     ../../components/jellyfin/nixos.nix
     ../../components/local-models/qwen-image-2.1/nixos.nix
     ../../components/jupyterlab/nixos.nix
@@ -73,6 +74,7 @@
 
     privateDns.enable = true;
     canvasBridge.enable = true;
+    inboxOrganizer.enable = true;
 
     backrest = {
       enable = true;
