@@ -29,19 +29,23 @@ in
     description = "Tailnet-only signed Sensor Server Extended APK downloads";
     caddyConfig = ''
       @outsideTailnet not remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48
-      respond @outsideTailnet "Tailnet access required." 403
-      root * ${cfg.paths.stateRoot}/phone-app/releases
-      header Cache-Control "no-store"
-      header X-Content-Type-Options "nosniff"
-      @apk path *.apk
-      header @apk {
-        Content-Type application/vnd.android.package-archive
+      handle @outsideTailnet {
+        respond "Tailnet access required." 403
       }
-      @allowed path / /index.html /sha256.txt /sensor-server-extended-update.apk /sensor-server-extended-v*.apk
-      handle @allowed {
-        file_server
+      handle {
+        root * ${cfg.paths.stateRoot}/phone-app/releases
+        header Cache-Control "no-store"
+        header X-Content-Type-Options "nosniff"
+        @apk path *.apk
+        header @apk {
+          Content-Type application/vnd.android.package-archive
+        }
+        @allowed path / /index.html /sha256.txt /sensor-server-extended-update.apk /sensor-server-extended-v*.apk
+        handle @allowed {
+          file_server
+        }
+        respond 404
       }
-      respond 404
     '';
   };
 }
