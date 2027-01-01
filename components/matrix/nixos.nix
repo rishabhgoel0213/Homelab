@@ -50,11 +50,25 @@ let
 
   yaml = pkgs.formats.yaml { };
   whatsappPackage = (pkgs.mautrix-whatsapp.override { withGoolm = true; }).overrideAttrs (old: {
-    # Temporary migration. Run the same refresh as !wa sync contacts after login.
+    # Temporary migration. Refresh remaining profiles without contact records.
     postPatch = (old.postPatch or "") + ''
       substituteInPlace pkg/connector/handlewhatsapp.go \
         --replace-fail 'case *events.OfflineSyncCompleted:' 'case *events.OfflineSyncCompleted:
-        go wa.resyncContacts(false, false)'
+        go func() {
+          ctx := wa.Main.Bridge.BackgroundCtx
+          db := wa.Main.Bridge.DB
+          rows, err := db.Query(ctx, "SELECT id FROM ghost WHERE bridge_id=$1", db.BridgeID)
+          if err != nil { return }
+          defer rows.Close()
+          for rows.Next() {
+            var id networkid.UserID
+            if rows.Scan(&id) != nil { return }
+            ghost, err := wa.Main.Bridge.GetGhostByID(ctx, id)
+            if err == nil && ghost != nil && strings.HasSuffix(ghost.Name, " (WA)") {
+              ghost.UpdateInfo(ctx, &bridgev2.UserInfo{Name: ptr.Ptr(strings.TrimSuffix(ghost.Name, " (WA)"))})
+            }
+          }
+        }()'
     '';
   });
   gmessagesPackage = pkgs.callPackage ./mautrix-gmessages-package.nix { withGoolm = true; };
