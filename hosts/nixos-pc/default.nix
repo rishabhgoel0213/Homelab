@@ -20,6 +20,7 @@
     ../../components/google-workspace/nixos.nix
     ../../components/apple-dev/nixos.nix
     ../../components/ardia/nixos.nix
+    ../../components/phone-app/nixos.nix
     ../../components/memory/nixos.nix
     ../../components/catan/nixos.nix
     ../../components/skills/nixos.nix

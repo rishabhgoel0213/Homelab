@@ -98,7 +98,9 @@ activation installs it into `/srv/state/codex/AGENTS.md`,
     Calendar events without explicit user confirmation.
   - **GitHub / Cloudflare / Mac tools:** `gh` (authenticated as
     `rishabhgoel0213`), `cfctl`/`wrangler`, `apple-dev` (on-demand Mac
-    Xcode/iOS Simulator cache), and `ardia` (Tailnet MacBook browser CLI).
+    Xcode/iOS Simulator cache), `ardia` (Tailnet MacBook browser CLI), and
+    `phone-app` (Tailnet virtual-display controller for user-allowlisted Android
+    apps on `pixel-10`, e.g., `phone-app status|apps|open youtube-music|screenshot|tree|tap|swipe|text|key|close`; audio stays local on the phone).
   - **Curated memory (`memory`):** managed at
     https://memory.internal.therealrishabh.com and auto-injected below under
     `## User Memory`. Use `memory list`, `memory add -c <identity|preferences|ongoing|workflow> "..."`,
