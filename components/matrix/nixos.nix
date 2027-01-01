@@ -49,12 +49,19 @@ let
   '';
 
   yaml = pkgs.formats.yaml { };
-  whatsappPackage = pkgs.mautrix-whatsapp.override { withGoolm = true; };
+  whatsappPackage = (pkgs.mautrix-whatsapp.override { withGoolm = true; }).overrideAttrs (old: {
+    # Temporary migration. Run the same refresh as !wa sync contacts after login.
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace pkg/connector/handlewhatsapp.go \
+        --replace-fail 'case *events.OfflineSyncCompleted:' 'case *events.OfflineSyncCompleted:
+        go wa.resyncContacts(false, false)'
+    '';
+  });
   gmessagesPackage = pkgs.callPackage ./mautrix-gmessages-package.nix { withGoolm = true; };
   imessageWsproxyPackage = pkgs.callPackage ./mautrix-wsproxy-package.nix { };
   whatsappConfig = yaml.generate "mautrix-whatsapp.yaml" {
     network = {
-      displayname_template = ''{{or .FullName .FirstName .BusinessName .PushName .Phone .RedactedPhone "Unknown user"}} (WA)'';
+      displayname_template = ''{{or .FullName .FirstName .BusinessName .PushName .Phone .RedactedPhone "Unknown user"}}'';
       os_name = "Rishabh's Matrix bridge";
       browser_name = "unknown";
       enable_status_broadcast = false;
