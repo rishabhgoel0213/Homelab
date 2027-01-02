@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run from the development checkout. Input is a T3 private file, never a key argument.
+set -euo pipefail
+source /srv/ops/lib/shell/homelab-secrets
+if [[ "$1" == --initialize ]]; then
+  if grep -q '^cerebras-phone-agent:' "$secrets_file"; then exit 0; fi
+  value='"unconfigured"'
+else
+  value=$(jq -Rse 'gsub("^\\s+|\\s+$";"") | select(test("^[!-~]{12,512}$"))' < "$1")
+fi
+curl --noproxy '*' --fail --silent --max-time 3 http://100.73.159.103:1022/state |
+  jq -e '.schema == 1 and .state == "unbricked" and .latchedBricked == false and
+    (.ageSeconds | type=="number" and isfinite and .>=0 and .<=3)' >/dev/null
+printf '%s' "$value" | tools/admin env SOPS_CONFIG="$sops_config" SOPS_AGE_KEY_CMD="$age_key_cmd" \
+  sops set --value-stdin "$secrets_file" '["cerebras-phone-agent"]'

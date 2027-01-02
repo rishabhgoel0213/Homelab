@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Each run opens a fresh display. Do not retry failed trials silently.
+set -eu
+for model in "${@:-qwen}"; do
+  for check in library search charts; do
+    case "$check" in
+      library) goal='Open the Library tab' ;;
+      search) goal='Open the Search tab without entering a query' ;;
+      charts) goal='Navigate to the Charts page through Search' ;;
+    esac
+    echo "$check" >&2
+    phone-agent ytm "$goal" --model "$model" --check "$check" || continue
+  done
+done

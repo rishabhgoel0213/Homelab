@@ -44,3 +44,39 @@ phone-app close
 Signed in-place updates for `sensor-server-extended` are hosted privately over
 Tailscale HTTPS at `https://phone-apk.internal.therealrishabh.com/` from
 `/srv/state/phone-app/releases/` (403 outside Tailnet).
+
+## Short tasks with phone-agent
+
+Run on nixos-pc as rishabh, with the phone unlocked and unbricked.
+
+```bash
+phone-agent ytm 'Navigate to the Charts page through Search'
+phone-agent ytm 'Open the Library tab' --check library
+components/phone-app/benchmark qwen astra
+```
+
+Use ytm, youtube-music or an installed package from `phone-app apps`. Each
+task owns and closes a fresh virtual display. It refuses an existing CLI
+session. Closing a display does not guarantee playback stops or continues.
+No listener or accessibility permission is required. The 60 second budget
+covers model decisions, with extra time possible for phone I/O and cleanup.
+At most nine actions or waits are allowed. Use only low-risk tasks. Taps
+can change app state and the prompt is not a security barrier.
+
+Cerebras receives the full goal, package, actions and positions of words
+matching a fixed vocabulary or the goal. Never put secrets in goals. OCR
+runs locally on private RAM-backed frames. Unknown labels and icons can be
+missed. Astra uses a fresh ephemeral Codex Low invocation per observation
+with the same filtered state. Its total input includes Codex context and
+cached tokens. Results count dispatched inputs, excluding open, close,
+observations and waits. A done result is a model claim. Optional checks
+independently match the last screen before teardown. The benchmark covers
+navigation only. Check status and verified together for each trial.
+
+For initial deployment, run `components/phone-app/store-key --initialize`
+once before building to reserve an encrypted unconfigured value. For setup
+or rotation use the T3 private secret card with file delivery, then run
+`components/phone-app/store-key "$private_file"` from Homelab. Never pass
+the value as an argument. Recheck Brick and run `just deploy` to activate
+the SOPS value. The command reads the owner-only runtime secret and fails
+before opening the phone when unconfigured.

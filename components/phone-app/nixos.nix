@@ -13,8 +13,21 @@ let
   };
 in
 {
+  sops.secrets.cerebras-phone-agent = {
+    owner = "rishabh";
+    mode = "0400";
+  };
+
   environment.systemPackages = [
     phoneAppCli
+    (pkgs.writeShellApplication {
+      name = "phone-agent";
+      runtimeInputs = [ phoneAppCli pkgs.tesseract ];
+      text = ''
+        export OMP_THREAD_LIMIT=1
+        exec ${python}/bin/python3 -I ${./bin/agent.py} "$@"
+      '';
+    })
   ];
 
   systemd.tmpfiles.rules = [
