@@ -30,7 +30,9 @@ purchases, external communication, permissions, deletion, or other sensitive act
 In YouTube Music bottom tabs are Home [120,1230], Search [360,1230], Library
 [600,1230]. Search opens discovery with Charts and New releases. Tap the top
 search field after opening Search to type. Bottom tabs alone do not prove success.
-Use history to avoid loops. Do not start playback unless explicitly requested."""
+For navigation, a matching page title near the top with content below means
+done. Never tap that title again. Use history to avoid loops. Do not start
+playback unless explicitly requested."""
 
 
 class Stop(Exception):
@@ -198,11 +200,14 @@ def task(args, stats, start, directory):
         phone("open", package, "--no-stream")
         time.sleep(1)
         for step in range(10):
-            screen = observe(phone, directory / "frame.jpg", args.goal)
-            if not screen:
-                time.sleep(0.65)
+            # The bottom navigation survives page transitions while content loads.
+            for attempt in range(7):
+                if attempt:
+                    time.sleep(0.75)
                 screen = observe(phone, directory / "frame.jpg", args.goal)
-            if not screen:
+                if screen and (package != YTM or any(y < 1150 for _, _, y in screen)):
+                    break
+            else:
                 raise Stop("no_controls")
             if args.check:
                 stats["verified"] = verify(args.check, screen)
@@ -224,6 +229,8 @@ def task(args, stats, start, directory):
             if step == 9:
                 raise Stop("step_limit")
             history.append(action)
+            if len(history) >= 5 and history[-5:-2] == history[-3:]:
+                raise Stop("action_cycle")
             if len(history) >= 3 and history[-3:] == [action] * 3:
                 raise Stop("repeated_action")
             if cmd[0] == "wait":
