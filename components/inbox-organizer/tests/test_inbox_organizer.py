@@ -181,6 +181,18 @@ class InboxOrganizerTests(unittest.TestCase):
             self.assertNotIn("INBOX", decision.remove_labels, f"Wrongly archived {email.message_id}: {decision}")
             self.assertTrue(decision.guards, f"Expected guard for {email.message_id}")
 
+    def test_standard_low_priority_cutoff_and_protection(self) -> None:
+        email = make_email("standard")
+        for low, protected, expected in (
+            (0.544, 0.26, "keep_inbox"),
+            (0.545, 0.26, "archive_low_priority"),
+            (0.571, 0.32, "archive_low_priority"),
+            (0.609, 0.63, "keep_inbox"),
+        ):
+            with self.subTest(low=low):
+                scores = MOD.ModelScores("low_priority", {"low_priority": low, "keep_inbox": 1-low}, protected, 0)
+                self.assertEqual(MOD.decide_action(email, scores, LABEL_MAP).action, expected)
+
     def test_receipt_and_low_priority_archival_rules(self) -> None:
         receipt_email = make_email("r1", frm="Cloudflare <billing@cloudflare.com>", subject="Your invoice is available")
         receipt_scores = MOD.ModelScores(
